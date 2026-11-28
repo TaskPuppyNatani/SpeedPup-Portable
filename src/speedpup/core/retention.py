@@ -22,15 +22,18 @@ import tempfile
 from speedpup.core.history import (
     HistoryAccessError,
     HistoryPathError,
+    HistoryStorageError,
     format_utc_timestamp,
     parse_utc_timestamp,
 )
 from speedpup.core.history_paths import (
+    RETENTION_SETTINGS_FILENAME,
     ensure_storage_directory,
     resolve_data_dir,
 )
 
-RETENTION_SETTINGS_FILENAME = "retention.json"
+from speedpup.core.storage_session import StorageSession
+
 RETENTION_SETTINGS_VERSION = 1
 
 
@@ -126,7 +129,9 @@ def resolve_retention_settings_path(
     ) / RETENTION_SETTINGS_FILENAME
 
 
-def load_retention_settings(path: Path | str) -> RetentionSettings:
+def load_retention_settings(
+    path: Path | str, *, storage_session: StorageSession | None = None,
+) -> RetentionSettings:
     """Load persisted retention settings, failing safely to ``Keep Forever``.
 
     Missing files silently return ``Keep Forever`` without writing to disk.
@@ -134,25 +139,22 @@ def load_retention_settings(path: Path | str) -> RetentionSettings:
     enable automatic deletion; they return ``Keep Forever`` with ``load_warning``.
     """
     target = Path(path)
-    if not target.exists():
-        return RetentionSettings(
-            policy=RetentionPolicy.KEEP_FOREVER,
-            settings_path=str(target),
-        )
-    if target.is_dir():
-        return RetentionSettings(
-            policy=RetentionPolicy.KEEP_FOREVER,
-            settings_path=str(target),
-            load_warning=(
-                "Retention settings path is a directory; automatic deletion has been "
-                "disabled (Keep Forever)."
-            ),
-        )
     try:
+        if storage_session is not None:
+            storage_session.require_access()
         raw_text = target.read_text(encoding="utf-8")
-    except OSError as exc:
+    except FileNotFoundError:
+        if storage_session is not None:
+            # The settings file may legitimately be missing. Recheck the medium.
+            try:
+                storage_session.require_access()
+            except HistoryAccessError as exc:
+                return RetentionSettings(settings_path=str(target), load_warning=str(exc))
+        return RetentionSettings(settings_path=str(target))
+    except (OSError, UnicodeError, HistoryStorageError) as exc:
+        if isinstance(exc, OSError) and storage_session is not None:
+            storage_session.note_io_error(exc)
         return RetentionSettings(
-            policy=RetentionPolicy.KEEP_FOREVER,
             settings_path=str(target),
             load_warning=(
                 f"Could not read retention settings ({exc.__class__.__name__}); "
@@ -253,12 +255,16 @@ def save_retention_settings(
     policy: RetentionPolicy,
     *,
     now: datetime | None = None,
+    storage_session: StorageSession | None = None,
 ) -> RetentionSettings:
     """Persist ``policy`` atomically to ``path`` using temp-file + fsync + replace."""
     if not isinstance(policy, RetentionPolicy):
         raise ValueError("policy must be a RetentionPolicy enum value.")
     target = Path(path)
-    ensure_storage_directory(target)
+    if storage_session is not None:
+        storage_session.require_access()
+    if storage_session is None or not storage_session.requires_ownership:
+        ensure_storage_directory(target)
 
     ts = now if now is not None else datetime.now(timezone.utc)
     if ts.tzinfo is None or ts.utcoffset() is None:
@@ -293,9 +299,13 @@ def save_retention_settings(
                 os.chmod(tmp_path, 0o600)
             except OSError:
                 pass
+        if storage_session is not None:
+            storage_session.require_access()
         os.replace(tmp_path, target)
         tmp_path = None
     except OSError as exc:
+        if storage_session is not None:
+            storage_session.note_io_error(exc)
         raise HistoryAccessError(
             f"Could not save retention settings: {exc.__class__.__name__}"
         ) from exc

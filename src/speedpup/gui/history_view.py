@@ -365,6 +365,7 @@ class HistoryView(QScrollArea):
         self._selected_record_ids: tuple[str, ...] = ()
         self._known_interfaces: tuple[str, ...] = ()
         self._view_state = "empty"
+        self._storage_blocked = False
         self._operation_busy = False
         self._active_retention_policy = RetentionPolicy.KEEP_FOREVER
         self._retention_policy_pending = False
@@ -683,7 +684,7 @@ class HistoryView(QScrollArea):
 
         layout.addWidget(
             _label(
-                "History is saved locally in your per-user SQLite database. "
+                "History is saved in a local SQLite database. "
                 "No history is synced or uploaded.",
                 size=8,
                 color=MUTED,
@@ -696,6 +697,11 @@ class HistoryView(QScrollArea):
         grid.setVerticalSpacing(5)
         grid.setColumnStretch(1, 1)
 
+        self.storage_mode_label = _label("", size=8, color=TEXT)
+        self.storage_directory_label = _label("", size=8, color=TEXT, word_wrap=True, selectable=True)
+        self.storage_status_label = _label("", size=8, color=TEXT, word_wrap=True)
+        for label in (self.storage_mode_label, self.storage_directory_label, self.storage_status_label):
+            label.setTextFormat(Qt.TextFormat.PlainText)
         self.storage_path_label = _label("Unavailable", size=8, color=TEXT, word_wrap=True, selectable=True)
         self.storage_size_label = _label("Not created yet", size=8, color=TEXT)
         self.storage_count_label = _label("0", size=8, color=TEXT)
@@ -703,7 +709,10 @@ class HistoryView(QScrollArea):
 
         for idx, (label_text, value_widget) in enumerate(
             (
-                ("Location:", self.storage_path_label),
+                ("Mode:", self.storage_mode_label),
+                ("Directory:", self.storage_directory_label),
+                ("Status:", self.storage_status_label),
+                ("Database:", self.storage_path_label),
                 ("Database size:", self.storage_size_label),
                 ("Stored records:", self.storage_count_label),
                 ("Schema version:", self.storage_schema_label),
@@ -1297,8 +1306,15 @@ class HistoryView(QScrollArea):
                 return
             self.retention_policy_requested.emit(policy)
 
+    def set_storage_status(self, mode: str, directory: str, status: str, *, blocked: bool) -> None:
+        self.storage_mode_label.setText(mode)
+        self.storage_directory_label.setText(directory)
+        self.storage_status_label.setText(status)
+        self._storage_blocked = blocked
+        self._update_management_controls()
+
     def _update_management_controls(self) -> None:
-        storage_ok = self._view_state not in ("storage_unavailable", "query_failed")
+        storage_ok = not self._storage_blocked and self._view_state not in ("storage_unavailable", "query_failed")
         busy = self._operation_busy
         sel_count = len(self._selected_record_ids)
 
@@ -1317,8 +1333,8 @@ class HistoryView(QScrollArea):
             isinstance(selected_policy_raw, str)
             and (self._retention_policy_pending or selected_policy_raw != self._active_retention_policy.value)
         )
-        self.retention_combo.setEnabled(not busy)
-        self.retention_apply_button.setEnabled(not busy and policy_changed)
+        self.retention_combo.setEnabled(not busy and not self._storage_blocked)
+        self.retention_apply_button.setEnabled(not busy and not self._storage_blocked and policy_changed)
         self.retention_cleanup_button.setEnabled(
             not busy
             and storage_ok

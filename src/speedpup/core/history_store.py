@@ -28,6 +28,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import threading
 
 from speedpup.core.analysis import (
@@ -99,6 +100,7 @@ from speedpup.core.history_paths import (
     resolve_history_db_path,
 )
 from speedpup.core.models import TestResult
+from speedpup.core.storage_session import StorageSession
 
 SCHEMA_VERSION = 1
 DEFAULT_BUSY_TIMEOUT_MS = 5000
@@ -813,6 +815,7 @@ class SQLiteHistoryStore:
         self,
         db_path: Path | str | None = None,
         *,
+        storage_session: StorageSession | None = None,
         busy_timeout_ms: int = DEFAULT_BUSY_TIMEOUT_MS,
         schema_version: int = SCHEMA_VERSION,
         migrations: Mapping[int, SchemaMigration] | None = None,
@@ -821,6 +824,9 @@ class SQLiteHistoryStore:
             raise ValueError("busy_timeout_ms must be a non-negative integer.")
         if isinstance(schema_version, bool) or not isinstance(schema_version, int) or schema_version < 1:
             raise ValueError("schema_version must be a positive integer.")
+        if db_path is not None and storage_session is not None:
+            raise ValueError("Specify either a database path or a storage session.")
+        self._storage_session = storage_session
         self._explicit_path = db_path
         self._resolved_path: Path | None = (
             Path(resolve_history_db_path(db_path)) if db_path is not None else None
@@ -836,6 +842,11 @@ class SQLiteHistoryStore:
     @property
     def db_path(self) -> Path:
         """Resolve and return the target SQLite database path without creating files."""
+        if self._storage_session is not None:
+            path = self._storage_session.configuration.database
+            if path is None:
+                raise HistoryPathError(self._storage_session.error or "History storage has no location.")
+            return path
         if self._resolved_path is None:
             resolved = resolve_history_db_path(self._explicit_path)
             self._resolved_path = Path(resolved)
@@ -860,20 +871,41 @@ class SQLiteHistoryStore:
     def _require_open(self) -> None:
         if self._closed:
             raise HistoryAccessError("History store has been closed.")
+        if self._storage_session is not None:
+            self._storage_session.require_access()
+
+    def _sqlite_error(self, exc: sqlite3.Error, *, context: str) -> HistoryStorageError:
+        if self._storage_session is not None:
+            self._storage_session.note_io_error(exc)
+        return _translate_sqlite_error(exc, context=context)
+
+    def _prepare_write(self, path: Path) -> None:
+        if self._storage_session is None or not self._storage_session.requires_ownership:
+            ensure_storage_directory(path)
 
     def _open_connection(self, path: Path, *, writable: bool) -> sqlite3.Connection:
+        self._require_open()
         existed = path.exists()
+        # Managed portable storage may create its DB during initialization only.
+        # Opening an existing database must fail if it disappeared in the meantime.
+        session = self._storage_session
+        existing_managed_db = (
+            session is not None and session.requires_ownership and (existed or session.database_ready)
+        )
         try:
             conn = sqlite3.connect(
-                str(path),
+                path.as_uri() + "?mode=rw" if existing_managed_db else str(path),
+                uri=existing_managed_db,
                 timeout=max(0.1, self._busy_timeout_ms / 1000.0),
                 isolation_level=None,
             )
         except sqlite3.Error as exc:
-            raise _translate_sqlite_error(
+            raise self._sqlite_error(
                 exc, context=f"Could not open history database {path}"
             ) from exc
         except OSError as exc:
+            if self._storage_session is not None:
+                self._storage_session.note_io_error(exc)
             raise HistoryAccessError(
                 f"Could not open history database {path}: {exc}"
             ) from exc
@@ -893,7 +925,7 @@ class SQLiteHistoryStore:
                 conn.execute("PRAGMA synchronous = FULL")
         except sqlite3.Error as exc:
             conn.close()
-            raise _translate_sqlite_error(
+            raise self._sqlite_error(
                 exc, context=f"Could not configure history database {path}"
             ) from exc
         return conn
@@ -948,7 +980,14 @@ class SQLiteHistoryStore:
         mode_row = conn.execute("PRAGMA journal_mode").fetchone()
         current_mode = str(mode_row[0]).lower() if mode_row is not None else ""
         if current_mode != "wal":
-            conn.execute("PRAGMA journal_mode = WAL")
+            mode_row = conn.execute("PRAGMA journal_mode = WAL").fetchone()
+            current_mode = str(mode_row[0]).lower() if mode_row is not None else ""
+        if (
+            current_mode != "wal"
+            and self._storage_session is not None
+            and self._storage_session.requires_ownership
+        ):
+            raise HistoryAccessError("Portable storage requires SQLite WAL journal mode.")
 
     def initialize(self) -> int:
         """Create/validate the database and apply any pending migrations atomically.
@@ -958,7 +997,7 @@ class SQLiteHistoryStore:
         with self._lock:
             self._require_open()
             path = self.db_path
-            ensure_storage_directory(path)
+            self._prepare_write(path)
             with closing(self._open_connection(path, writable=True)) as conn:
                 try:
                     self._preflight_and_enable_wal(conn)
@@ -970,6 +1009,7 @@ class SQLiteHistoryStore:
                         target_version=self._schema_version,
                         migrations=self._migrations,
                     )
+                    self._require_open()
                     conn.execute("COMMIT")
                     return self._schema_version
                 except HistoryStorageError:
@@ -977,7 +1017,7 @@ class SQLiteHistoryStore:
                     raise
                 except sqlite3.Error as exc:
                     _rollback_quietly(conn)
-                    raise _translate_sqlite_error(
+                    raise self._sqlite_error(
                         exc, context=f"Failed to initialize history database {path}"
                     ) from exc
 
@@ -996,7 +1036,7 @@ class SQLiteHistoryStore:
                 try:
                     return int(conn.execute("PRAGMA user_version").fetchone()[0])
                 except sqlite3.Error as exc:
-                    raise _translate_sqlite_error(
+                    raise self._sqlite_error(
                         exc, context=f"Failed to inspect schema version for {path}"
                     ) from exc
 
@@ -1039,7 +1079,7 @@ class SQLiteHistoryStore:
         with self._lock:
             self._require_open()
             path = self.db_path
-            ensure_storage_directory(path)
+            self._prepare_write(path)
             with closing(self._open_connection(path, writable=True)) as conn:
                 try:
                     self._preflight_and_enable_wal(conn)
@@ -1057,6 +1097,7 @@ class SQLiteHistoryStore:
                         return SaveResult(record_id=existing, inserted=False)
 
                     self._insert_record_in_tx(conn, record)
+                    self._require_open()
                     conn.execute("COMMIT")
                     return SaveResult(record_id=record.record_id, inserted=True)
                 except sqlite3.IntegrityError as exc:
@@ -1068,7 +1109,7 @@ class SQLiteHistoryStore:
                         existing = None
                     if existing is not None:
                         return SaveResult(record_id=existing, inserted=False)
-                    raise _translate_sqlite_error(
+                    raise self._sqlite_error(
                         exc, context="Failed to persist history record"
                     ) from exc
                 except HistoryStorageError:
@@ -1076,7 +1117,7 @@ class SQLiteHistoryStore:
                     raise
                 except sqlite3.Error as exc:
                     _rollback_quietly(conn)
-                    raise _translate_sqlite_error(
+                    raise self._sqlite_error(
                         exc, context="Failed to persist history record"
                     ) from exc
 
@@ -1457,17 +1498,19 @@ class SQLiteHistoryStore:
 
     def _check_missing_db_for_read(self, path: Path) -> bool:
         """Return True if path exists and should be opened, False if absent."""
-        if path.exists():
-            if path.is_dir():
-                raise HistoryAccessError(
-                    f"History database path points to a directory, not a file: {path}"
-                )
-            return True
-        if path.parent.exists() and not path.parent.is_dir():
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            return False
+        except OSError as exc:
+            if self._storage_session is not None:
+                self._storage_session.note_io_error(exc)
+            raise HistoryAccessError(f"Could not inspect history database {path}: {exc}") from exc
+        if stat.S_ISDIR(info.st_mode):
             raise HistoryAccessError(
-                f"History storage directory path is not a directory: {path.parent}"
+                f"History database path points to a directory, not a file: {path}"
             )
-        return False
+        return True
 
     def get_record(self, record_id: str) -> HistoryRecord | None:
         """Retrieve a single measurement record by its stable ``record_id``."""
@@ -1498,7 +1541,7 @@ class SQLiteHistoryStore:
                 raise
             except sqlite3.Error as exc:
                 _rollback_quietly(conn)
-                raise _translate_sqlite_error(
+                raise self._sqlite_error(
                     exc, context=f"Failed to read history record {record_id}"
                 ) from exc
 
@@ -1534,7 +1577,7 @@ class SQLiteHistoryStore:
                 raise
             except sqlite3.Error as exc:
                 _rollback_quietly(conn)
-                raise _translate_sqlite_error(
+                raise self._sqlite_error(
                     exc, context="Failed to query history records"
                 ) from exc
 
@@ -1586,7 +1629,7 @@ class SQLiteHistoryStore:
                 raise
             except sqlite3.Error as exc:
                 _rollback_quietly(conn)
-                raise _translate_sqlite_error(
+                raise self._sqlite_error(
                     exc, context="Failed to count history records"
                 ) from exc
 
@@ -1610,7 +1653,7 @@ class SQLiteHistoryStore:
                 raise
             except sqlite3.Error as exc:
                 _rollback_quietly(conn)
-                raise _translate_sqlite_error(
+                raise self._sqlite_error(
                     exc, context="Failed to list stored network interfaces"
                 ) from exc
 
@@ -1658,7 +1701,7 @@ class SQLiteHistoryStore:
                 raise
             except sqlite3.Error as exc:
                 _rollback_quietly(conn)
-                raise _translate_sqlite_error(
+                raise self._sqlite_error(
                     exc, context="Failed to read history storage metadata"
                 ) from exc
 
@@ -1728,7 +1771,7 @@ class SQLiteHistoryStore:
                 raise
             except sqlite3.Error as exc:
                 _rollback_quietly(conn)
-                raise _translate_sqlite_error(
+                raise self._sqlite_error(
                     exc, context="Failed to load measurement history snapshot"
                 ) from exc
 
@@ -1789,7 +1832,7 @@ class SQLiteHistoryStore:
                 raise
             except sqlite3.Error as exc:
                 _rollback_quietly(conn)
-                raise _translate_sqlite_error(
+                raise self._sqlite_error(
                     exc, context="Failed to compute historical connection analysis"
                 ) from exc
 
@@ -3283,7 +3326,7 @@ class SQLiteHistoryStore:
                 raise
             except sqlite3.Error as exc:
                 _rollback_quietly(conn)
-                raise _translate_sqlite_error(
+                raise self._sqlite_error(
                     exc, context="Failed to prepare deletion scope authorization"
                 ) from exc
 
@@ -3376,6 +3419,7 @@ class SQLiteHistoryStore:
                         deleted = self._delete_filtered_in_tx(conn, authorization.query)
 
                     remaining = int(conn.execute("SELECT COUNT(*) FROM measurements").fetchone()[0])
+                    self._require_open()
                     conn.execute("COMMIT")
                     return DeleteResult(
                         scope_kind=authorization.scope_kind,
@@ -3389,7 +3433,7 @@ class SQLiteHistoryStore:
                     raise
                 except sqlite3.Error as exc:
                     _rollback_quietly(conn)
-                    raise _translate_sqlite_error(
+                    raise self._sqlite_error(
                         exc, context="Failed to delete measurement history"
                     ) from exc
 
@@ -3444,7 +3488,7 @@ class SQLiteHistoryStore:
                 raise
             except sqlite3.Error as exc:
                 _rollback_quietly(conn)
-                raise _translate_sqlite_error(
+                raise self._sqlite_error(
                     exc, context="Failed to count expired history records"
                 ) from exc
 
@@ -3486,6 +3530,7 @@ class SQLiteHistoryStore:
                         batch_ids = [str(row["record_id"]) for row in rows]
                         deleted += self._delete_ids_in_tx(conn, batch_ids)
                     remaining = int(conn.execute("SELECT COUNT(*) FROM measurements").fetchone()[0])
+                    self._require_open()
                     conn.execute("COMMIT")
                     return DeleteResult(
                         scope_kind=DeleteScopeKind.RETENTION,
@@ -3498,7 +3543,7 @@ class SQLiteHistoryStore:
                     raise
                 except sqlite3.Error as exc:
                     _rollback_quietly(conn)
-                    raise _translate_sqlite_error(
+                    raise self._sqlite_error(
                         exc, context="Failed to enforce retention cleanup"
                     ) from exc
 
@@ -3600,7 +3645,7 @@ class SQLiteHistoryStore:
         except sqlite3.Error as exc:
             if conn is not None:
                 _rollback_quietly(conn)
-            raise _translate_sqlite_error(
+            raise self._sqlite_error(
                 exc, context="Failed to read consistent export snapshot"
             ) from exc
         finally:

@@ -37,7 +37,12 @@ from speedpup.core.history import (
     format_utc_timestamp,
 )
 from speedpup.core.intelligence import MAX_FACTS
-from speedpup.core.retention import RETENTION_SETTINGS_FILENAME
+from speedpup.core.history_paths import (
+    PORTABLE_LOCK_FILENAME,
+    RETENTION_SETTINGS_FILENAME,
+    SQLITE_SIDECAR_SUFFIXES,
+)
+from speedpup.core.storage_session import StorageSession
 from speedpup.gui.intelligence_presentation import (
     build_intelligence_presentation,
     format_period_span,
@@ -57,7 +62,6 @@ EXPORT_PRIVACY_NOTICE = (
 _FORMULA_PREFIX_CHARS: frozenset[str] = frozenset({"=", "+", "-", "@"})
 _RAW_CONTROL_FORMULA_PREFIXES: tuple[str, ...] = ("\t", "\r", "\n")
 _REPORT_MAX_INDIVIDUAL_SUMMARIES = 50
-_SQLITE_SIDECAR_SUFFIXES: tuple[str, ...] = ("-wal", "-shm", "-journal")
 
 
 class ExportError(HistoryStorageError):
@@ -250,9 +254,10 @@ def _protected_storage_paths(
     if db_path is not None:
         db = Path(db_path)
         protected.append(db)
-        for suffix in _SQLITE_SIDECAR_SUFFIXES:
+        for suffix in SQLITE_SIDECAR_SUFFIXES:
             protected.append(Path(f"{db}{suffix}"))
         protected.append(db.parent / RETENTION_SETTINGS_FILENAME)
+        protected.append(db.parent / PORTABLE_LOCK_FILENAME)
     if settings_path is not None:
         protected.append(Path(settings_path))
     return protected
@@ -312,7 +317,7 @@ def validate_export_destination(
         if _paths_refer_to_same_target(dest, protected):
             raise ExportDestinationError(
                 "Refusing to overwrite SpeedPup's active history database, SQLite "
-                "sidecar files, or managed storage settings. Choose a different location."
+                "sidecar files, or managed storage files. Choose a different location."
             )
     return dest
 
@@ -355,6 +360,7 @@ def atomic_write_text_file(
     replacement: ExportReplacement | None = None,
     protected_db_path: Path | None = None,
     protected_settings_path: Path | None = None,
+    storage_session: StorageSession | None = None,
 ) -> None:
     """Publish a complete file atomically, creating it exclusively by default."""
     destination = destination.absolute()
@@ -362,6 +368,9 @@ def atomic_write_text_file(
         not isinstance(replacement, ExportReplacement) or replacement.destination != destination
     ):
         raise ExportDestinationError("Replacement approval does not match this export destination.")
+    if storage_session is not None:
+        storage_session.require_access()
+    managed_destination = storage_session is not None and storage_session.manages_destination(destination)
     tmp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -382,6 +391,8 @@ def atomic_write_text_file(
             protected_db_path=protected_db_path,
             protected_settings_path=protected_settings_path,
         )
+        if storage_session is not None:
+            storage_session.require_access()
         if replacement is None:
             # link atomically creates a new name for the complete file or fails if occupied.
             try:
@@ -415,10 +426,14 @@ def atomic_write_text_file(
     except ExportError:
         raise
     except PermissionError as exc:
+        if managed_destination and storage_session is not None:
+            storage_session.note_io_error(exc)
         raise ExportDestinationError(
             "Permission denied when writing to the selected export destination."
         ) from exc
     except OSError as exc:
+        if managed_destination and storage_session is not None:
+            storage_session.note_io_error(exc)
         err_no = getattr(exc, "errno", None)
         if err_no == errno.ENOSPC or "no space" in str(exc).lower():
             raise ExportDestinationError(
@@ -1231,6 +1246,7 @@ def export_history(
     destination: Path | str,
     protected_db_path: Path | None = None,
     protected_settings_path: Path | None = None,
+    storage_session: StorageSession | None = None,
     replacement: ExportReplacement | None = None,
     now: datetime | None = None,
     chunk_size: int = 100,
@@ -1263,6 +1279,7 @@ def export_history(
             replacement=replacement,
             protected_db_path=inferred_db_path,
             protected_settings_path=protected_settings_path,
+            storage_session=storage_session,
         )
 
     with _open_repository_snapshot(

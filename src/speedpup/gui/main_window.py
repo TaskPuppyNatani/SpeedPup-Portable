@@ -41,6 +41,7 @@ from speedpup.core.history import (
     DeleteScopeAuthorization,
     DeleteScopeKind,
     HistoryQuery,
+    HistoryStorageError,
     HistoryRepository,
     MeasurementType,
     record_from_diagnostics,
@@ -57,6 +58,7 @@ from speedpup.core.history_export import (
     suggest_export_filename,
     validate_export_destination,
 )
+from speedpup.core.history_paths import LauncherContext, resolve_storage_configuration
 from speedpup.core.history_store import SQLiteHistoryStore
 from speedpup.core.models import Server, TestProgress, TestResult
 from speedpup.core.retention import (
@@ -66,6 +68,7 @@ from speedpup.core.retention import (
     resolve_retention_settings_path,
 )
 from speedpup.core.speedtest import SpeedTestEngine
+from speedpup.core.storage_session import StorageSession
 from speedpup.gui.analysis_reader import AnalysisReader
 from speedpup.gui.analysis_view import AnalysisView
 from speedpup.gui.diagnostics_view import DiagnosticsView
@@ -157,6 +160,7 @@ class MainWindow(QMainWindow):
         diagnostics_backend: DiagnosticsBackend | None = None,
         history_store: HistoryRepository | None = None,
         retention_settings_path: Path | str | None = None,
+        launcher_context: LauncherContext | None = None,
     ) -> None:
         super().__init__()
         self.setWindowTitle(f"SpeedPup Portable {__version__}")
@@ -165,16 +169,36 @@ class MainWindow(QMainWindow):
         self._engine = SpeedTestEngine()
         self._diagnostics_backend: DiagnosticsBackend = diagnostics_backend or NetworkDiagnosticsBackend()
         self._owns_history_store = history_store is None
-        self.history_store: HistoryRepository = (
-            history_store if history_store is not None else SQLiteHistoryStore()
-        )
-        self._retention_settings_path: Path | None = self._resolve_retention_path(
-            retention_settings_path,
-            explicit_store=history_store is not None,
-        )
-        self._retention_settings: RetentionSettings = (
-            load_retention_settings(self._retention_settings_path)
+        self._storage_session: StorageSession | None = None
+        self._storage_notice: str | None = None
+        if history_store is None:
+            if retention_settings_path is not None:
+                raise ValueError("A separate settings path requires an injected history repository.")
+            config = resolve_storage_configuration(launcher_context)
+            session = self._storage_session = StorageSession(config)
+            history_store = SQLiteHistoryStore(storage_session=session)
+            if config.error is None:
+                try:
+                    session.open()
+                    if session.requires_ownership:
+                        history_store.initialize()
+                        session.mark_database_ready()
+                except (HistoryStorageError, OSError) as exc:
+                    session.fail_startup(exc)
+            self._retention_settings_path = config.retention
+        else:
+            if launcher_context is not None:
+                raise ValueError("A launcher context requires the application-managed history repository.")
+            store_db = getattr(history_store, "db_path", None)
+            self._retention_settings_path = (
+                resolve_retention_settings_path(retention_settings_path, db_path=store_db)
+                if retention_settings_path is not None or store_db is not None else None
+            )
+        self.history_store: HistoryRepository = history_store
+        self._retention_settings = (
+            load_retention_settings(self._retention_settings_path, storage_session=self._storage_session)
             if self._retention_settings_path is not None
+            and (self._storage_session is None or self._storage_session.error is None)
             else RetentionSettings(policy=RetentionPolicy.KEEP_FOREVER)
         )
         self._retention_policy: RetentionPolicy = self._retention_settings.policy
@@ -186,6 +210,7 @@ class MainWindow(QMainWindow):
             parent=self,
             retention_settings=self._retention_settings,
             retention_settings_path=self._retention_settings_path,
+            storage_session=self._storage_session,
         )
         self._history_writer.record_saved.connect(self._on_history_saved)
         self._history_writer.save_failed.connect(self._on_history_save_failed)
@@ -196,7 +221,9 @@ class MainWindow(QMainWindow):
         self._history_writer.retention_cleanup_failed.connect(self._on_retention_cleanup_failed)
         self._history_writer.retention_policy_finished.connect(self._on_retention_policy_finished)
         self._history_writer.idle.connect(self._on_history_writer_idle)
-        self._history_exporter = HistoryExporter(self.history_store, parent=self)
+        self._history_exporter = HistoryExporter(
+            self.history_store, parent=self, storage_session=self._storage_session,
+        )
         self._history_exporter.export_completed.connect(self._on_history_export_completed)
         self._history_exporter.export_failed.connect(self._on_history_export_failed)
         self._history_exporter.idle.connect(self._on_analysis_reader_idle)
@@ -240,31 +267,13 @@ class MainWindow(QMainWindow):
         self._build_diagnostics_page()
         self._build_analysis_page()
         self._build_history_page()
-        self._build_planned_page("Settings")
+        self._build_settings_page()
+        self._present_storage_status()
         self._build_about_page()
         self._nav_buttons[0].setChecked(True)
         self._stack.setCurrentIndex(0)
         self._history_writer.enqueue_retention_cleanup(trigger="startup")
         QTimer.singleShot(0, self._request_speed_history)
-
-    def _resolve_retention_path(
-        self,
-        explicit_path: Path | str | None,
-        *,
-        explicit_store: bool,
-    ) -> Path | None:
-        if explicit_path is not None:
-            return resolve_retention_settings_path(explicit_path)
-        store_db = getattr(self.history_store, "db_path", None)
-        if store_db is not None:
-            return resolve_retention_settings_path(db_path=store_db)
-        if explicit_store:
-            # Custom non-file repository double in tests: never read user's real settings.
-            return None
-        try:
-            return resolve_retention_settings_path()
-        except Exception:
-            return None
 
     def _build_root(self) -> None:
         root = QWidget()
@@ -551,17 +560,42 @@ class MainWindow(QMainWindow):
         layout.addWidget(body)
         return frame
 
-    def _build_planned_page(self, title: str) -> None:
+    def _build_settings_page(self) -> None:
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(24, 22, 24, 22)
-        card, card_layout = _card(title, "Planned feature")
-        note = _label("This area is planned for a later phase.", color=MUTED)
-        note.setWordWrap(True)
-        card_layout.addWidget(note)
+        card, card_layout = _card("Settings", "Local storage")
+        self.settings_storage_mode = _label("")
+        self.settings_storage_directory = _label("")
+        self.settings_storage_status = _label("")
+        for label in (self.settings_storage_mode, self.settings_storage_directory, self.settings_storage_status):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            card_layout.addWidget(label)
         layout.addWidget(card)
         layout.addStretch(1)
         self._stack.addWidget(page)
+
+    def _present_storage_status(self) -> None:
+        session = self._storage_session
+        if session is None:
+            self.settings_storage_mode.setText("Storage mode: Provided by the caller")
+            return
+        config = session.configuration
+        directory = str(config.directory) if config.directory is not None else "Unknown"
+        blocked = session.error
+        error = blocked or self._storage_notice
+        status = f"Unavailable · {error}" if error else "Available"
+        self.settings_storage_mode.setText(f"Storage mode: {config.mode.value}")
+        self.settings_storage_directory.setText(directory)
+        self.settings_storage_status.setText(status)
+        self.history_view.set_storage_status(config.mode.value, directory, status, blocked=bool(blocked))
+        if blocked and self.history_view.view_state != "storage_unavailable":
+            self.history_view.apply_error(
+                blocked, storage_unavailable=True,
+                db_path=str(config.database) if config.database is not None else None,
+            )
 
     def _build_analysis_page(self) -> None:
         self.analysis_view = AnalysisView()
@@ -833,6 +867,8 @@ class MainWindow(QMainWindow):
         if self._close_when_idle or request_id != self._active_analysis_request_id:
             return
         self.analysis_view.apply_result(result)
+        self._storage_notice = None
+        self._present_storage_status()
 
     def _on_analysis_load_failed(
         self,
@@ -844,6 +880,9 @@ class MainWindow(QMainWindow):
             return
         _HISTORY_LOGGER.warning("Nonfatal analysis query failure: %s", message)
         self.analysis_view.apply_error(message, storage_unavailable=storage_unavailable)
+        if storage_unavailable:
+            self._storage_notice = message
+        self._present_storage_status()
 
     def _on_analysis_reader_idle(self) -> None:
         if self._close_when_idle:
@@ -981,6 +1020,9 @@ class MainWindow(QMainWindow):
     def _on_speed_history_failed(self, request_id: int, message: str, _storage_unavailable: bool) -> None:
         if self._close_when_idle or request_id != self._active_speed_history_id:
             return
+        if _storage_unavailable:
+            self._storage_notice = message
+        self._present_storage_status()
         self.speed_history_detail.setText("Historical observations are unavailable. The current Speed Test is unaffected.")
         self.speed_history_window_label.setVisible(False)
         self.speed_history_details_toggle.setChecked(False)
@@ -1006,6 +1048,8 @@ class MainWindow(QMainWindow):
         if self._close_when_idle or request_id != self._active_history_request_id:
             return
         self.history_view.apply_snapshot(snapshot)
+        self._storage_notice = snapshot.storage_error
+        self._present_storage_status()
 
     def _on_history_load_failed(
         self,
@@ -1017,6 +1061,9 @@ class MainWindow(QMainWindow):
         if self._close_when_idle or request_id != self._active_history_request_id:
             return
         _HISTORY_LOGGER.warning("Nonfatal history query failure: %s", message)
+        if storage_unavailable:
+            self._storage_notice = message
+        self._present_storage_status()
         self.history_view.apply_error(
             message,
             storage_unavailable=storage_unavailable,
@@ -1178,6 +1225,8 @@ class MainWindow(QMainWindow):
 
     def _on_history_saved(self, measurement_type: str, record_id: str, _inserted: bool) -> None:
         self.last_persistence_error = None
+        self._storage_notice = None
+        self._present_storage_status()
         self.history_saved.emit(measurement_type, record_id)
         if self._close_when_idle:
             return
@@ -1309,7 +1358,13 @@ class MainWindow(QMainWindow):
         fmt: ExportFormat,
         destination: Path,
     ) -> None:
-        store_db = getattr(self.history_store, "db_path", None)
+        if self._storage_session is not None:
+            if self._storage_session.error is not None:
+                self._present_storage_status()
+                return
+            store_db = self._storage_session.configuration.database
+        else:
+            store_db = getattr(self.history_store, "db_path", None)
         try:
             validated_dest = validate_export_destination(
                 destination,
@@ -1354,6 +1409,7 @@ class MainWindow(QMainWindow):
     def _on_history_export_failed(self, _op_id: int, message: str) -> None:
         if self._close_when_idle:
             return
+        self._present_storage_status()
         _HISTORY_LOGGER.warning("Nonfatal history export failure: %s", message)
         self.history_view.set_operation_busy(False)
         self.history_view.show_operation_status(f"Export failed: {message}", is_error=True)
@@ -1480,6 +1536,7 @@ class MainWindow(QMainWindow):
     def _on_history_delete_failed(self, _op_id: int, message: str) -> None:
         if self._close_when_idle:
             return
+        self._present_storage_status()
         _HISTORY_LOGGER.warning("Nonfatal history deletion failure: %s", message)
         self.history_view.set_operation_busy(False)
         self.history_view.show_operation_status(f"Deletion failed: {message}", is_error=True)
@@ -1549,6 +1606,7 @@ class MainWindow(QMainWindow):
             pending=bool(self._pending_retention_updates),
             warning=f"Could not save retention policy ({error}). {policy.label} remains active." if error else None,
         )
+        self._present_storage_status()
         if not error and not self._pending_retention_updates:
             self.history_view.show_operation_status(f"Retention policy saved: {policy.label}.")
 
@@ -1608,6 +1666,7 @@ class MainWindow(QMainWindow):
         message: str,
         trigger: str,
     ) -> None:
+        self._present_storage_status()
         _HISTORY_LOGGER.warning("Nonfatal retention cleanup failure (%s): %s", trigger, message)
         if self._close_when_idle:
             return
@@ -1627,6 +1686,7 @@ class MainWindow(QMainWindow):
             detail,
         )
         self.last_persistence_error = detail
+        self._present_storage_status()
         self.history_save_failed.emit(measurement_type, detail)
         if (
             measurement_type == MeasurementType.SPEED_TEST.value
@@ -1744,4 +1804,6 @@ class MainWindow(QMainWindow):
             return
         if self._owns_history_store:
             self.history_store.close()
+        if self._storage_session is not None:
+            self._storage_session.close()
         event.accept()

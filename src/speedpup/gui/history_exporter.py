@@ -18,6 +18,8 @@ from speedpup.core.history_export import (
     export_history,
 )
 
+from speedpup.core.storage_session import StorageSession
+
 
 @dataclass(frozen=True, slots=True)
 class _ExportJob:
@@ -50,6 +52,7 @@ class _HistoryExportThread(QThread):
                     destination=job.destination,
                     protected_settings_path=job.protected_settings_path,
                     replacement=job.replacement,
+                    storage_session=self._exporter._storage_session,
                 )
             except Exception as exc:  # nonfatal export boundary
                 message = str(exc).strip() or exc.__class__.__name__
@@ -69,9 +72,12 @@ class HistoryExporter(QObject):
         self,
         store: HistoryRepository,
         parent: QObject | None = None,
+        *,
+        storage_session: StorageSession | None = None,
     ) -> None:
         super().__init__(parent)
         self._store = store
+        self._storage_session = storage_session
         self._lock = threading.Lock()
         self._pending: deque[_ExportJob] = deque()
         self._active = False

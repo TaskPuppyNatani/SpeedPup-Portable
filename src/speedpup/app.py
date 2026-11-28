@@ -7,11 +7,12 @@ import sys
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication
 
+from speedpup.core.history_paths import LauncherContext
 from speedpup.gui.main_window import MainWindow
 from speedpup.gui.theme import APP_STYLESHEET
 
 
-def main() -> int:
+def main(*, launcher_context: LauncherContext | None = None) -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("SpeedPup Portable")
     app.setOrganizationName("TaskPuppyKreations")
@@ -19,6 +20,6 @@ def main() -> int:
     app.setFont(QFont("Noto Sans", 10))
     app.setStyleSheet(APP_STYLESHEET)
 
-    window = MainWindow()
+    window = MainWindow(launcher_context=launcher_context)
     window.show()
     return app.exec()

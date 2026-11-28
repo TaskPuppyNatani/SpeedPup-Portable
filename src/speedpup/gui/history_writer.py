@@ -28,6 +28,7 @@ from speedpup.core.history import (
     HistoryScopeChangedError,
 )
 from speedpup.core.retention import RetentionPolicy, RetentionSettings, save_retention_settings
+from speedpup.core.storage_session import StorageSession
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,6 +184,7 @@ class HistoryWriter(QObject):
         *,
         retention_settings: RetentionSettings | None = None,
         retention_settings_path: Path | None = None,
+        storage_session: StorageSession | None = None,
     ) -> None:
         super().__init__(parent)
         self._store = store
@@ -191,6 +193,7 @@ class HistoryWriter(QObject):
         self._pending_policies: deque[_RetentionPolicyJob] = deque()
         self._retention_settings = retention_settings or RetentionSettings(policy=RetentionPolicy.KEEP_FOREVER)
         self._retention_settings_path = retention_settings_path
+        self._storage_session = storage_session
         self._retention_revision = 0
         self._active = False
         self._next_op_id = 0
@@ -265,7 +268,12 @@ class HistoryWriter(QObject):
     def _apply_retention_policy(self, policy: RetentionPolicy) -> tuple[RetentionSettings, str]:
         try:
             path = self._retention_settings_path
-            settings = save_retention_settings(path, policy) if path else RetentionSettings(policy=policy)
+            if self._storage_session is not None:
+                self._storage_session.require_access()
+            settings = (
+                save_retention_settings(path, policy, storage_session=self._storage_session)
+                if path is not None else RetentionSettings(policy=policy)
+            )
         except Exception as exc:  # nonfatal settings boundary
             return self._retention_settings, str(exc).strip() or exc.__class__.__name__
         with self._lock:

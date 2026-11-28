@@ -8,10 +8,13 @@ to the current working directory or the source repository.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
 import ntpath
 import os
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 import posixpath
+import stat
 import sys
 
 from speedpup.core.history import HistoryAccessError, HistoryPathError
@@ -177,3 +180,114 @@ def ensure_storage_directory(db_path: Path) -> None:
             os.chmod(parent, 0o700)
         except OSError:
             pass
+
+
+PORTABLE_MARKER = "portable.flag"
+PORTABLE_DATA_DIR = "SpeedPup-data"
+PORTABLE_LOCK_FILENAME = ".speedpup-storage.lock"
+RETENTION_SETTINGS_FILENAME = "retention.json"
+SQLITE_SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
+
+
+class StorageMode(StrEnum):
+    STANDARD = "Standard"
+    PORTABLE = "Portable"
+    OVERRIDE = "Explicit Override"
+
+
+class LauncherKind(StrEnum):
+    SOURCE_LAUNCHER = "source-launcher"
+    APPIMAGE = "appimage"
+    WINDOWS_EXE = "windows-exe"
+    MACOS_APP = "macos-app"
+
+
+@dataclass(frozen=True, slots=True)
+class LauncherContext:
+    """Trusted input supplied by the caller, never inferred from cwd or environment."""
+
+    kind: LauncherKind
+    artifact: Path
+    runtime_directories: tuple[Path, ...] = ()
+
+    def distribution_directory(self) -> Path:
+        if not self.artifact.is_absolute():
+            raise HistoryPathError("The portable launcher location must be absolute.")
+        artifact = self.artifact.resolve(strict=True)
+        expected_suffix = {
+            LauncherKind.APPIMAGE: ".appimage",
+            LauncherKind.WINDOWS_EXE: ".exe",
+            LauncherKind.MACOS_APP: ".app",
+        }.get(self.kind)
+        valid_type = artifact.is_dir() if self.kind is LauncherKind.MACOS_APP else artifact.is_file()
+        if not valid_type or (expected_suffix and artifact.suffix.lower() != expected_suffix):
+            raise HistoryPathError("The portable launcher must identify the outer application artifact.")
+        if any(
+            parent.suffix.lower() == ".app"
+            or parent.name.startswith((".mount_", "_MEI"))
+            for parent in artifact.parents
+        ) or any(artifact.is_relative_to(path.resolve()) for path in self.runtime_directories):
+            raise HistoryPathError("Portable storage cannot be based on an application runtime directory.")
+        return artifact.parent
+
+
+@dataclass(frozen=True, slots=True)
+class StorageConfiguration:
+    mode: StorageMode
+    directory: Path | None
+    error: str | None = None
+
+    @property
+    def database(self) -> Path | None:
+        return self.directory / HISTORY_DB_FILENAME if self.directory is not None else None
+
+    @property
+    def retention(self) -> Path | None:
+        return self.directory / RETENTION_SETTINGS_FILENAME if self.directory is not None else None
+
+
+def is_redirected(info: os.stat_result) -> bool:
+    """Reject symlinks and Windows reparse points, including junctions."""
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def resolve_storage_configuration(
+    launcher: LauncherContext | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> StorageConfiguration:
+    """Select a mode once, preserving explicit errors without falling through."""
+    environ = os.environ if env is None else env
+    mode = StorageMode.STANDARD
+    directory = None
+    try:
+        if environ.get(DATA_DIR_ENV, "").strip():
+            mode = StorageMode.OVERRIDE
+        elif launcher is not None:
+            mode = StorageMode.PORTABLE
+            root = launcher.distribution_directory()
+            marker = root / PORTABLE_MARKER
+            try:
+                info = marker.lstat()
+            except FileNotFoundError:
+                mode = StorageMode.STANDARD
+            else:
+                directory = root / PORTABLE_DATA_DIR
+                if is_redirected(info) or not stat.S_ISREG(info.st_mode):
+                    raise HistoryPathError("portable.flag must be a regular file, without a symlink or junction.")
+                try:
+                    info = directory.lstat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    if is_redirected(info) or not stat.S_ISDIR(info.st_mode):
+                        raise HistoryPathError("SpeedPup-data must be a directory, without a symlink or junction.")
+                return StorageConfiguration(mode, directory)
+        directory = Path(resolve_data_dir(env=environ))
+        if mode is StorageMode.OVERRIDE:
+            directory = directory.resolve()
+        return StorageConfiguration(mode, directory)
+    except (HistoryPathError, OSError, RuntimeError, ValueError) as exc:
+        return StorageConfiguration(mode, directory, f"Could not select storage: {exc}")
