@@ -12,6 +12,7 @@ import time
 from threading import Event
 
 from .diagnostics import DiagnosticsCancelled
+from .process_environment import host_command_environment
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +41,7 @@ def ping_once(address: str, cancel_event: Event | None = None, *, system: str | 
     try:
         args = ping_arguments(address, system or platform.system())
         options = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True, "errors": "replace"}
+        options["env"] = host_command_environment()
         if platform.system() == "Windows" and hasattr(subprocess, "CREATE_NO_WINDOW"):
             options["creationflags"] = subprocess.CREATE_NO_WINDOW
         proc = subprocess.Popen(args, **options)

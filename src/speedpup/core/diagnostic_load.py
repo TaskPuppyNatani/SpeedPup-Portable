@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 from collections import deque
+from collections.abc import Sequence
 import os
 import socket
 import ssl
@@ -13,6 +14,7 @@ import threading
 import time
 import urllib.parse
 
+from .diagnostics import MAX_LOAD_SERVER_INPUT as _MAX_SERVER_STDIN_BYTES
 from .models import Server
 from .servers import server_from_entry, server_to_entry
 from .speedtest import SpeedTestEngine, _connection, _request_target, _with_query
@@ -29,7 +31,6 @@ DISCOVERY_SECONDS = 12.0
 SELECTION_SETTLE_SECONDS = 2.0
 CLEANUP_SECONDS = 3.0
 _SERVER_STDIN_ENV = 'SPEEDPUP_DIAGNOSTIC_SERVER_STDIN'
-_MAX_SERVER_STDIN_BYTES = 16 * 1024
 _TRACE = os.environ.get('SPEEDPUP_DIAGNOSTIC_TRACE_CHILD') == '1'
 _output_lock = threading.Lock()
 _trace_lock = threading.Lock()
@@ -236,6 +237,8 @@ def _read_server_from_stdin() -> Server | None:
     """Read and validate an optional pre-selected server passed over stdin."""
     if os.environ.pop(_SERVER_STDIN_ENV, None) != '1':
         return None
+    if sys.stdin is None:
+        raise ValueError('reused server input pipe is unavailable')
     raw = sys.stdin.read(_MAX_SERVER_STDIN_BYTES + 1)
     if len(raw) > _MAX_SERVER_STDIN_BYTES:
         raise ValueError('reused server specification is too large')
@@ -482,13 +485,25 @@ def main(direction: str, max_bytes: int = 128 * 1024 * 1024, *, server: Server |
           workers=worker_totals, worker_results=final_results, workers_started=len(threads))
 
 
-if __name__ == '__main__':
+def cli(args: Sequence[str]) -> int:
+    """Translate the existing worker protocol into a process exit status."""
+    if sys.stdout is None:
+        return 1
+    if len(args) != 2 or args[0] not in ('download', 'upload') or args[1] not in ('24', '128', '256'):
+        _emit(kind='error', message='Invalid load worker arguments')
+        return 2
     try:
-        mib = int(sys.argv[2])
-        if mib not in (24, 128, 256):
-            raise ValueError('invalid load budget')
         reused_server = _read_server_from_stdin()
-        main(sys.argv[1], mib * 1024 * 1024, server=reused_server)
-    except Exception as exc:
-        _emit(kind='error', message=str(exc))
-        sys.exit(1)
+    except (ValueError, TypeError, OSError, RecursionError):
+        _emit(kind='error', message='Invalid reused server specification')
+        return 1
+    try:
+        main(args[0], int(args[1]) * 1024 * 1024, server=reused_server)
+    except Exception:
+        _emit(kind='error', message='Load worker failed')
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(cli(sys.argv[1:]))

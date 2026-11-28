@@ -53,7 +53,8 @@ def start_trace():
     try:
         trace = DiagnosticTrace(path)
     except OSError:
-        print('SpeedPup: diagnostic trace could not be created; use a new writable path.', file=sys.stderr)
+        if sys.stderr is not None:
+            print('SpeedPup: diagnostic trace could not be created; use a new writable path.', file=sys.stderr)
         return None, None
     return trace, _active.set(trace)
 

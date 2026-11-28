@@ -24,10 +24,11 @@ def isolate_child_and_disable_probes(monkeypatch):
     """Isolation must extend into child processes: prove no real load module is ever spawned."""
     real_popen = subprocess.Popen
     executed = []
+    load_markers = ('speedpup.core.diagnostic_load', '--speedpup-worker load')
 
     def guarded_popen(command, **kwargs):
         executed.append(' '.join(str(part) for part in command))
-        if 'speedpup.core.diagnostic_load' in executed[-1]:
+        if any(marker in executed[-1] for marker in load_markers):
             raise AssertionError('real load subprocess is forbidden in this test')
         return real_popen(command, **kwargs)
 
@@ -35,7 +36,7 @@ def isolate_child_and_disable_probes(monkeypatch):
     monkeypatch.setattr(bufferbloat.subprocess, 'Popen', guarded_popen)
     monkeypatch.setattr(bufferbloat, 'ping_once', lambda *_: PingSample(7))
     yield
-    real_load_child = [cmd for cmd in executed if 'speedpup.core.diagnostic_load' in cmd]
+    real_load_child = [cmd for cmd in executed if any(marker in cmd for marker in load_markers)]
     assert not real_load_child, f'fixture isolation broken: {real_load_child}'
 
 

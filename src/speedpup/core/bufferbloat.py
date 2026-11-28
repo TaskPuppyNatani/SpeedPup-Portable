@@ -9,14 +9,18 @@ import math
 import os
 import re
 import subprocess
-import sys
 import threading
 import time
 import statistics
 
-from .diagnostics import BufferbloatGrade, DiagnosticsCancelled, DiagnosticStage, LatencyLoadSample
+from .diagnostics import (
+    MAX_LOAD_SERVER_INPUT, BufferbloatGrade, DiagnosticsCancelled, DiagnosticStage, LatencyLoadSample,
+)
 from .diagnostic_ping import ping_once
 from .diagnostic_trace import current as current_trace, record as trace_record
+from .diagnostic_worker import (
+    WorkerMode, WorkerRuntime, worker_command, worker_pipe_options,
+)
 from .models import Server
 from .servers import server_from_entry, server_to_entry
 
@@ -37,6 +41,9 @@ class LoadResult:
 
 SUPERVISOR_SECONDS = 35.0
 EXIT_GRACE_SECONDS = 1.0
+_MAX_EVENT_LINE = 64 * 1024
+_MAX_EVENT_STREAM = 2 * 1024 * 1024
+_MAX_EVENT_LINES = 4096
 
 def _endpoint_failure(message: object) -> str:
     # Child text is untrusted. Reconstruct only known diagnostics and bounded codes.
@@ -206,7 +213,8 @@ def _classify_with_survivors(done, error, duration, activity, probes, start, sta
 
 
 def run_load_stage(direction, target, start, cancel_event, report, budget_mib=128, *,
-                   server: Server | None = None) -> LoadResult:
+                   server: Server | None = None,
+                   runtime: WorkerRuntime | None = None) -> LoadResult:
     """Supervise all load work in a killable subprocess; retain actual probe times."""
     stage = DiagnosticStage.DOWNLOAD_LOAD if direction == 'download' else DiagnosticStage.UPLOAD_LOAD
     reused_entry = None
@@ -214,7 +222,12 @@ def run_load_stage(direction, target, start, cancel_event, report, budget_mib=12
         if not isinstance(server, Server):
             raise ValueError('reused server must be a validated Server')
         reused_entry = server_to_entry(server_from_entry(server_to_entry(server)))
-    options = {'stdout': subprocess.PIPE, 'stderr': subprocess.DEVNULL, 'text': True, 'bufsize': 1}
+    payload = json.dumps(reused_entry) + '\n' if reused_entry is not None else None
+    if payload is not None and len(payload) > MAX_LOAD_SERVER_INPUT:
+        return LoadResult((), False, 'Reused server specification exceeds the worker input limit',
+                          failure_codes=('child_input_limit',))
+    options = worker_pipe_options(with_input=payload is not None)
+    options['bufsize'] = 1
     trace = current_trace()
     child_env = os.environ.copy()
     child_env.pop('SPEEDPUP_DIAGNOSTIC_TRACE', None)
@@ -224,39 +237,47 @@ def run_load_stage(direction, target, start, cancel_event, report, budget_mib=12
         child_env['SPEEDPUP_DIAGNOSTIC_TRACE_CHILD'] = '1'
     if reused_entry is not None:
         child_env['SPEEDPUP_DIAGNOSTIC_SERVER_STDIN'] = '1'
-        options['stdin'] = subprocess.PIPE
     options['env'] = child_env
     trace_record('stage_start', direction=direction, budget_mib=budget_mib,
                  supervisor_limit_seconds=SUPERVISOR_SECONDS,
                  reused_server=reused_entry is not None)
-    if sys.platform == 'win32':
-        options['creationflags'] = subprocess.CREATE_NO_WINDOW
     if cancel_event is not None and cancel_event.is_set():
         raise DiagnosticsCancelled('Diagnostics cancelled')
     try:
-        proc = subprocess.Popen([sys.executable, '-m', 'speedpup.core.diagnostic_load', direction, str(budget_mib)], **options)
-    except OSError as exc:
+        proc = subprocess.Popen(
+            worker_command(WorkerMode.LOAD, direction, str(budget_mib), runtime=runtime), **options,
+        )
+    except (OSError, ValueError) as exc:
         trace_record('stage_launch_failed', direction=direction, error_type=type(exc).__name__)
         return LoadResult((), False, 'Load process could not start', failure_codes=('child_launch_failed',))
-    if reused_entry is not None and proc.stdin is not None:
-        try:
-            proc.stdin.write(json.dumps(reused_entry) + '\n')
-            proc.stdin.flush()
-        except OSError:
-            pass
-        finally:
+    writer = None
+    if payload is not None:
+        def send_server():
             try:
-                proc.stdin.close()
+                with proc.stdin:
+                    proc.stdin.write(payload)
             except OSError:
                 pass
+
+        # Even a child stuck before opening its stdin cannot block supervision.
+        writer = threading.Thread(target=send_server, daemon=True)
+        writer.start()
     lock = threading.Lock()
     events = []
+    output_exceeded = threading.Event()
 
     def read_events():
-        for line in proc.stdout:
+        total = 0
+        for _ in range(_MAX_EVENT_LINES):
+            line = proc.stdout.readline(_MAX_EVENT_LINE + 1)
+            if not line:
+                return
+            total += len(line)
+            if len(line) > _MAX_EVENT_LINE or total > _MAX_EVENT_STREAM:
+                break
             try:
                 event = json.loads(line)
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, RecursionError):
                 continue
             if not isinstance(event, dict):
                 continue
@@ -272,6 +293,7 @@ def run_load_stage(direction, target, start, cancel_event, report, budget_mib=12
                     trace.record('child_' + kind, direction=direction, **safe)
             with lock:
                 events.append(event)
+        output_exceeded.set()
 
     reader = threading.Thread(target=read_events, daemon=True)
     reader.start()
@@ -282,7 +304,8 @@ def run_load_stage(direction, target, start, cancel_event, report, budget_mib=12
     cleanup_failed = False
     done_seen_at = None
     try:
-        while proc.poll() is None and time.monotonic() - launch < SUPERVISOR_SECONDS:
+        while (proc.poll() is None and not output_exceeded.is_set()
+               and time.monotonic() - launch < SUPERVISOR_SECONDS):
             if cancel_event is not None and cancel_event.is_set():
                 raise DiagnosticsCancelled('Diagnostics cancelled')
             with lock:
@@ -311,9 +334,10 @@ def run_load_stage(direction, target, start, cancel_event, report, budget_mib=12
                 time.sleep(.05)
         if cancel_event is not None and cancel_event.is_set():
             raise DiagnosticsCancelled('Diagnostics cancelled')
-        timed_out = proc.poll() is None and not cleanup_failed
+        timed_out = proc.poll() is None and not cleanup_failed and not output_exceeded.is_set()
     finally:
         stop_reason = ('cancelled' if cancel_event is not None and cancel_event.is_set() else
+                       'output_limit_exceeded' if output_exceeded.is_set() else
                        'exit_grace_expired' if cleanup_failed else
                        'supervisor_deadline' if timed_out else
                        'aborted' if proc.poll() is None else 'child_exited')
@@ -324,7 +348,15 @@ def run_load_stage(direction, target, start, cancel_event, report, budget_mib=12
         proc.wait()
         trace_record('child_reaped', direction=direction, exit_code=proc.returncode)
         reader.join()
+        if writer is not None:
+            writer.join()
         proc.stdout.close()
+
+    if output_exceeded.is_set():
+        trace_record('stage_result', direction=direction, adequate=False,
+                     failure_codes=['child_output_limit'])
+        return LoadResult((), False, 'Load process exceeded its output limit',
+                          failure_codes=('child_output_limit',))
 
     with lock:
         observed = list(events)

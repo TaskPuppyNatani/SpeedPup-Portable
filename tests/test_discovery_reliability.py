@@ -56,6 +56,7 @@ def enforce_offline_isolation(monkeypatch):
     real_popen = subprocess.Popen
     real_connect = socket.socket.connect
     executed = []
+    load_markers = ('speedpup.core.diagnostic_load', '--speedpup-worker load')
 
     def forbid_opener(*_args, **_kwargs):
         raise AssertionError('live HTTP opener is forbidden in offline tests')
@@ -72,7 +73,7 @@ def enforce_offline_isolation(monkeypatch):
     def guarded_popen(command, **kwargs):
         joined = ' '.join(str(part) for part in command)
         executed.append(joined)
-        if 'speedpup.core.diagnostic_load' in joined:
+        if any(marker in joined for marker in load_markers):
             raise AssertionError('unisolated real diagnostic_load subprocess is forbidden')
         return real_popen(command, **kwargs)
 
@@ -83,7 +84,7 @@ def enforce_offline_isolation(monkeypatch):
     monkeypatch.setattr(bufferbloat.subprocess, 'Popen', guarded_popen)
     monkeypatch.setattr(bufferbloat, 'ping_once', lambda *_: PingSample(12.0))
     yield
-    assert not [cmd for cmd in executed if 'speedpup.core.diagnostic_load' in cmd]
+    assert not [cmd for cmd in executed if any(marker in cmd for marker in load_markers)]
 
 
 def _spawn_isolated_child(monkeypatch, script: str):
@@ -585,8 +586,7 @@ load.main(direction, budget_bytes, server=reused)
     spawned = []
 
     def spawn(command, **kwargs):
-        direction = command[3]
-        budget_mib = command[4]
+        direction, budget_mib = command[-2:]
         child = real_popen([sys.executable, '-c', child_script, direction, budget_mib], **kwargs)
         spawned.append((direction, child))
         return child
@@ -718,7 +718,7 @@ load.main(direction, 1024 * 1024, server=reused)
     seen_env_flags = {}
 
     def spawn(command, **kwargs):
-        direction = command[3]
+        direction = command[-2]
         seen_env_flags[direction] = kwargs['env'].get('SPEEDPUP_DIAGNOSTIC_SERVER_STDIN')
         return real_popen([sys.executable, '-c', child_script, direction], **kwargs)
 

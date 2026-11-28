@@ -10,7 +10,6 @@ import secrets
 import socket
 import statistics
 import subprocess
-import sys
 import time
 from threading import Event
 
@@ -23,6 +22,7 @@ from .diagnostics import (
     Measurement, RecommendationSeverity,
 )
 from .diagnostic_ping import ping_once
+from .diagnostic_worker import WorkerMode, WorkerRuntime, worker_command, worker_pipe_options
 from .bufferbloat import grade_increase, mean_if_covered, run_load_stage
 from .diagnostic_trace import start_trace, finish_trace, record as trace_record, enabled as trace_enabled
 from .monitor import PsutilProvider
@@ -86,13 +86,12 @@ def _clamp_fraction(value: float) -> float:
     return max(0.0, min(1.0, value))
 
 
-def _system_dns(host, event):
-    """Isolate potentially blocking OS resolver in a cancellable subprocess."""
-    code = 'import socket,sys,time; t=time.monotonic(); socket.getaddrinfo(sys.argv[1],None,type=socket.SOCK_STREAM); print((time.monotonic()-t)*1000)'
-    options = {'stdout': subprocess.PIPE, 'stderr': subprocess.DEVNULL, 'text': True}
-    if sys.platform == 'win32':
-        options['creationflags'] = subprocess.CREATE_NO_WINDOW
-    proc = subprocess.Popen([sys.executable, '-c', code, host], **options)
+def _system_dns(host, event, *, runtime: WorkerRuntime | None = None):
+    """Isolate potentially blocking OS resolution in a cancellable subprocess."""
+    _cancel(event)
+    proc = subprocess.Popen(
+        worker_command(WorkerMode.SYSTEM_DNS, host, runtime=runtime), **worker_pipe_options(),
+    )
     start = time.monotonic()
     try:
         while proc.poll() is None:
@@ -103,9 +102,14 @@ def _system_dns(host, event):
                 event.wait(0.05)
             else:
                 time.sleep(0.05)
+        _cancel(event)
         if proc.returncode == 0:
             try:
-                return float(proc.stdout.read()), None
+                output = proc.stdout.read(129)
+                value = float(output) if len(output) <= 128 else math.nan
+                if math.isfinite(value) and value >= 0:
+                    return value, None
+                return None, 'Invalid DNS timing'
             except (ValueError, OSError):
                 return None, 'Invalid DNS timing'
         return None, 'DNS lookup failed'
@@ -113,6 +117,7 @@ def _system_dns(host, event):
         if proc.poll() is None:
             proc.kill()
         proc.wait()
+        proc.stdout.close()
 
 
 def _resolver_dns(resolver, host, event):
@@ -362,6 +367,7 @@ class NetworkDiagnosticsBackend:
         standard_max_probes: int = STANDARD_MAX_PROBES,
         clock: Callable[[], float] | None = None,
         waiter: Callable[[float, Event | None], None] | None = None,
+        worker_runtime: WorkerRuntime | None = None,
     ) -> None:
         if standard_duration_seconds <= 0:
             raise ValueError('standard_duration_seconds must be positive')
@@ -374,6 +380,7 @@ class NetworkDiagnosticsBackend:
         self._standard_max_probes = int(standard_max_probes)
         self._clock = clock or time.monotonic
         self._waiter = waiter or _wait_cancellable
+        self._worker_options = {"runtime": worker_runtime} if worker_runtime is not None else {}
 
     def target_options(self):
         return DEFAULT_TARGET_OPTIONS
@@ -684,7 +691,7 @@ class NetworkDiagnosticsBackend:
             dns_frac = 0.85 + 0.13 * (i / dns_count)
             report(DiagnosticStage.DNS, f'DNS lookup {i + 1}/{dns_count}', dns_frac)
             try:
-                value, reason = _resolver_dns(request.resolver, 'example.com', cancel_event) if request.resolver else _system_dns('example.com', cancel_event)
+                value, reason = _resolver_dns(request.resolver, 'example.com', cancel_event) if request.resolver else _system_dns('example.com', cancel_event, **self._worker_options)
             except OSError as exc:
                 value, reason = None, str(exc)
             if value is not None:
@@ -704,10 +711,10 @@ class NetworkDiagnosticsBackend:
                 report(stage, f'Preparing {direction} load', .5)
                 if reused_server is not None:
                     load = run_load_stage(direction, target, start, cancel_event, report,
-                                          request.load_budget.mib, server=reused_server)
+                                          request.load_budget.mib, server=reused_server, **self._worker_options)
                 else:
                     load = run_load_stage(direction, target, start, cancel_event, report,
-                                          request.load_budget.mib)
+                                          request.load_budget.mib, **self._worker_options)
                 load_results.append(load)
                 if reused_server is None:
                     reused_server = getattr(load, 'server', None)

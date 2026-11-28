@@ -21,6 +21,8 @@ import struct
 import subprocess
 from typing import Any
 
+from .process_environment import host_command_environment
+
 
 _COMMAND_TIMEOUT_SECONDS = 3.0
 _SUPPORTED_GATEWAY_SYSTEMS = frozenset({"Linux", "Darwin", "Windows"})
@@ -235,7 +237,7 @@ def _safe_ifscope_name(interface: str) -> bool:
 
 
 def _run_local_command(arguments: list[str]) -> subprocess.CompletedProcess[str] | None:
-    environment = os.environ.copy()
+    environment = host_command_environment()
     # The macOS route utility's field labels are parsed below.  Its C locale
     # keeps those labels stable; the interface value itself remains Unicode.
     environment["LC_ALL"] = "C"

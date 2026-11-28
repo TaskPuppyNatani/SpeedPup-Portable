@@ -17,6 +17,7 @@ from threading import Event
 from typing import Callable, Generic, Protocol, TypeVar, runtime_checkable
 
 T = TypeVar("T")
+MAX_LOAD_SERVER_INPUT = 16 * 1024
 
 
 class DiagnosticProfile(StrEnum):
