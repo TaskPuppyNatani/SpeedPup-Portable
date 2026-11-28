@@ -111,6 +111,9 @@ NAV_ITEMS = [
 
 
 def _asset_path(*parts: str) -> Path:
+    # Frozen assets are collected beside the package, independent of cwd.
+    if getattr(sys, "frozen", False):
+        return Path(__file__).resolve().parents[1].joinpath("assets", *parts)
     # Resolve from the installed source location rather than the current directory.
     project_asset = Path(__file__).resolve().parents[3].joinpath("assets", *parts)
     if project_asset.is_file():

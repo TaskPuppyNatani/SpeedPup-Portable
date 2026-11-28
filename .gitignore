@@ -13,3 +13,6 @@ Thumbs.db
 # Local AI development policies
 /CODEX-USAGE-SUBAGENT-POLICYv*.MD
 /MODEL-NEUTRAL-USAGE-SUBAGENT-POLICYv*.MD
+
+# Isolated packaging environment
+.packaging-venv/
