@@ -1,6 +1,9 @@
 name: Package macOS
 
 on:
+  push:
+    branches:
+      - build/macos-validation
   workflow_dispatch:
     inputs:
       architecture:
@@ -25,7 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         target: >-
-          ${{ fromJSON('{"arm64":[{"arch":"arm64","runner":"macos-15"}],"x86_64":[{"arch":"x86_64","runner":"macos-15-intel"}],"both":[{"arch":"arm64","runner":"macos-15"},{"arch":"x86_64","runner":"macos-15-intel"}]}')[inputs.architecture] }}
+          ${{ fromJSON('{"arm64":[{"arch":"arm64","runner":"macos-15"}],"x86_64":[{"arch":"x86_64","runner":"macos-15-intel"}],"both":[{"arch":"arm64","runner":"macos-15"},{"arch":"x86_64","runner":"macos-15-intel"}]}')[inputs.architecture || 'both'] }}
     env:
       TARGET_ARCH: ${{ matrix.target.arch }}
     steps:
