@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+
+import pytest
 
 from speedpup.core.history_paths import (
     DATA_DIR_ENV,
@@ -39,7 +42,9 @@ def _make_appdir(root: Path) -> tuple[Path, Path, Path]:
     return appdir, exe, meipass
 
 
-def _make_fake_proc(tmp_path: Path, *, child_pid: int, parent_pid: int, parent_exe: Path) -> Path:
+def _make_fake_proc(
+    tmp_path: Path, *, child_pid: int, parent_pid: int, parent_exe: Path, make_symlink=None
+) -> Path:
     proc = tmp_path / "proc"
     child_dir = proc / str(child_pid)
     parent_dir = proc / str(parent_pid)
@@ -47,7 +52,10 @@ def _make_fake_proc(tmp_path: Path, *, child_pid: int, parent_pid: int, parent_e
     parent_dir.mkdir(parents=True)
     (child_dir / "stat").write_text(f"{child_pid} (SpeedPup) R {parent_pid} 1 1 0\n", encoding="utf-8")
     (parent_dir / "stat").write_text(f"{parent_pid} (AppImage) S 1 1 1 0\n", encoding="utf-8")
-    (parent_dir / "exe").symlink_to(parent_exe)
+    if make_symlink is None:
+        os.link(parent_exe, parent_dir / "exe")
+    else:
+        make_symlink(parent_dir / "exe", parent_exe)
     return proc
 
 
@@ -89,15 +97,24 @@ def test_fuse_mounted_appimage_resolves_outer_artifact_and_portable_storage(tmp_
     assert overridden.error is None
 
 
-def test_extract_and_run_appimage_verifies_parent_executable_provenance(tmp_path: Path) -> None:
+@pytest.mark.parametrize("symlinked", [False, True], ids=["direct", "symlinks"])
+def test_extract_and_run_appimage_verifies_parent_executable_provenance(
+    tmp_path: Path, make_symlink, symlinked: bool
+) -> None:
     dist_dir = tmp_path / "Relocated"
     outer = _make_appimage_file(dist_dir / "SpeedPup-Portable-0.1.0-linux-x86_64.AppImage")
     link = tmp_path / "shortcut.AppImage"
-    link.symlink_to(outer)
+    if symlinked:
+        make_symlink(link, outer)
+    else:
+        link = outer
     (dist_dir / "portable.flag").touch()
 
     appdir, exe, meipass = _make_appdir(tmp_path / "tmp" / "appimage_extracted_abcdef123456")
-    proc = _make_fake_proc(tmp_path, child_pid=200, parent_pid=100, parent_exe=outer)
+    proc = _make_fake_proc(
+        tmp_path, child_pid=200, parent_pid=100, parent_exe=outer,
+        make_symlink=make_symlink if symlinked else None,
+    )
 
     context = resolve_frozen_launcher_context(
         exe,
@@ -117,7 +134,10 @@ def test_extract_and_run_appimage_verifies_parent_executable_provenance(tmp_path
     assert storage.directory == dist_dir / "SpeedPup-data"
 
 
-def test_spoofed_or_inherited_appimage_env_is_rejected(tmp_path: Path) -> None:
+@pytest.mark.parametrize("symlinked", [False, True], ids=["hardlink", "symlink"])
+def test_spoofed_or_inherited_appimage_env_is_rejected(
+    tmp_path: Path, make_symlink, symlinked: bool
+) -> None:
     fake_dir = tmp_path / "Spoof"
     real_appimage = _make_appimage_file(fake_dir / "Real.AppImage")
     fake_appimage = _make_appimage_file(fake_dir / "Fake.AppImage", valid_magic=False)
@@ -127,7 +147,12 @@ def test_spoofed_or_inherited_appimage_env_is_rejected(tmp_path: Path) -> None:
     extracted_dir, extracted_exe, extracted_meipass = _make_appdir(tmp_path / "squashfs-root")
     (extracted_dir / "portable.flag").touch()
     (extracted_exe.parent / "portable.flag").touch()
-    proc_shell = _make_fake_proc(tmp_path / "p1", child_pid=20, parent_pid=10, parent_exe=Path("/bin/sh"))
+    shell = tmp_path / "shell"
+    shell.touch()
+    proc_shell = _make_fake_proc(
+        tmp_path / "p1", child_pid=20, parent_pid=10, parent_exe=shell,
+        make_symlink=make_symlink if symlinked else None,
+    )
     assert (
         resolve_frozen_launcher_context(
             extracted_exe,

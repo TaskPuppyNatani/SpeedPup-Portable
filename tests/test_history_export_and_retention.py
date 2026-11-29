@@ -841,9 +841,7 @@ def test_export_durability_protected_destinations_and_concurrent_snapshot(tmp_pa
     store.save_record(_speed_rec("r2", now - timedelta(minutes=1)))
     save_retention_settings(settings_path, RetentionPolicy.KEEP_FOREVER)
 
-    # Reject active DB, sidecars, settings, symlink alias, and hard link alias!
-    symlink_alias = tmp_path / "alias_to_db.csv"
-    symlink_alias.symlink_to(db_path)
+    # Reject the active database, sidecars, settings, and a hard link alias.
     hardlink_alias = tmp_path / "hardlink_to_db.csv"
     os.link(db_path, hardlink_alias)
 
@@ -853,7 +851,6 @@ def test_export_durability_protected_destinations_and_concurrent_snapshot(tmp_pa
         Path(f"{db_path}-shm"),
         Path(f"{db_path}-journal"),
         settings_path,
-        symlink_alias,
         hardlink_alias,
     ):
         with pytest.raises(ExportDestinationError):
@@ -893,6 +890,22 @@ def test_export_durability_protected_destinations_and_concurrent_snapshot(tmp_pa
         all_exported = first_batch + [r for b in remaining for r in b]
         assert {r.record_id for r in all_exported} == {"r1", "r2"}
     assert store.count_records() == 3
+    store.close()
+
+
+def test_export_rejects_symlink_to_database(tmp_path: Path, make_symlink) -> None:
+    db_path = tmp_path / "history.sqlite3"
+    store = SQLiteHistoryStore(db_path)
+    store.save_record(_speed_rec("r1", datetime(2026, 11, 27, tzinfo=timezone.utc)))
+    symlink_alias = tmp_path / "alias_to_db.csv"
+    make_symlink(symlink_alias, db_path)
+    with pytest.raises(ExportDestinationError):
+        export_history(
+            store,
+            scope=ExportScope(kind=ExportScopeKind.ALL),
+            fmt=ExportFormat.CSV,
+            destination=symlink_alias,
+        )
     store.close()
 
 

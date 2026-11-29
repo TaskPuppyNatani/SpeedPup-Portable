@@ -107,22 +107,26 @@ def test_precedence_missing_marker_and_untrusted_runtime(tmp_path):
     assert result.error and result.directory is None
 
 
-def test_resolves_launcher_link_but_rejects_marker_directory_and_protected_file_aliases(tmp_path):
+def test_resolves_launcher_link_and_rejects_redirected_marker_and_directory(tmp_path, make_symlink):
     context = distribution(tmp_path / "Distribution")
     link = tmp_path / "link.AppImage"
-    link.symlink_to(context.artifact)
+    make_symlink(link, context.artifact)
     (tmp_path / "portable.flag").touch()
     config = resolve_storage_configuration(LauncherContext(context.kind, link), env={})
     assert config.directory == context.artifact.parent / "SpeedPup-data"
     marker = context.artifact.parent / "portable.flag"
     marker.unlink()
-    marker.symlink_to(tmp_path / "portable.flag")
+    make_symlink(marker, tmp_path / "portable.flag")
     assert resolve_storage_configuration(context, env={}).error
     marker.unlink()
     marker.touch()
-    config.directory.symlink_to(tmp_path, target_is_directory=True)
+    make_symlink(config.directory, tmp_path, target_is_directory=True)
     assert resolve_storage_configuration(context, env={}).error
-    config.directory.unlink()
+
+
+def test_rejects_hard_linked_database(tmp_path):
+    context = distribution(tmp_path / "Distribution")
+    config = resolve_storage_configuration(context, env={})
     config.directory.mkdir()
     outside = tmp_path / "do-not-touch"
     outside.write_bytes(b"original")

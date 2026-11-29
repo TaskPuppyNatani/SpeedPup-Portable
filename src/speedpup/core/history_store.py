@@ -1026,12 +1026,8 @@ class SQLiteHistoryStore:
         with self._lock:
             self._require_open()
             path = self.db_path
-            if not path.exists():
+            if not self._check_missing_db_for_read(path):
                 return None
-            if path.is_dir():
-                raise HistoryAccessError(
-                    f"History database path points to a directory, not a file: {path}"
-                )
             with closing(self._open_connection(path, writable=False)) as conn:
                 try:
                     return int(conn.execute("PRAGMA user_version").fetchone()[0])
@@ -1501,6 +1497,20 @@ class SQLiteHistoryStore:
         try:
             info = path.stat()
         except FileNotFoundError:
+            # Windows reports a missing path even when an ancestor is a file.
+            # Inspect ancestors until reaching an existing directory.
+            for parent in path.parents:
+                try:
+                    parent_info = parent.stat()
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    if self._storage_session is not None:
+                        self._storage_session.note_io_error(exc)
+                    raise HistoryAccessError(f"Could not inspect history database {path}: {exc}") from exc
+                if not stat.S_ISDIR(parent_info.st_mode):
+                    raise HistoryAccessError(f"History database parent is not a directory: {parent}")
+                return False
             return False
         except OSError as exc:
             if self._storage_session is not None:

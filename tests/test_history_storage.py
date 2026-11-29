@@ -1004,6 +1004,18 @@ def test_database_access_failures(tmp_path: Path) -> None:
         blocked_store.save_speed_test(_sample_speed_result())
     with pytest.raises(HistoryAccessError):
         blocked_store.list_records()
+    nested_store = SQLiteHistoryStore(blocker / "missing" / "history.sqlite3")
+    for store in (blocked_store, nested_store):
+        for operation in (
+            store.schema_version,
+            lambda: store.get_record("missing"),
+            store.count_records,
+            store.list_interfaces,
+            store.storage_info,
+            store.browse_snapshot,
+        ):
+            with pytest.raises(HistoryAccessError):
+                operation()
 
     # Target DB path is an existing directory.
     dir_as_db = tmp_path / "dir_as_db"
