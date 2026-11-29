@@ -130,12 +130,38 @@ def test_windows_helper_contract_fails_closed(tmp_path, monkeypatch):
     for candidate in (None, Path("relative.exe"), tmp_path / "missing.exe", tmp_path, app):
         with pytest.raises(OSError, match="executable is unavailable"):
             command(candidate)
+    outside = tmp_path / "other"
+    outside.mkdir()
+    foreign_helper = outside / "worker.exe"
+    foreign_helper.touch()
+    with pytest.raises(OSError, match="executable is unavailable"):
+        command(foreign_helper)
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
     options = worker.worker_pipe_options(with_input=True)
     assert options["creationflags"] == 0x08000000
     assert options["stdin"] == options["stdout"] == subprocess.PIPE
     assert options["stderr"] == subprocess.DEVNULL
+
+
+def test_windows_frozen_runtime_uses_sibling_helper(monkeypatch, tmp_path):
+    app = tmp_path / "SpeedPup.exe"
+    monkeypatch.setattr(sys, "executable", str(app))
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert worker.WorkerRuntime.current().windows_helper == tmp_path / "SpeedPupWorker.exe"
+
+
+def test_windows_worker_rejects_redirected_helper(tmp_path, make_symlink):
+    app = tmp_path / "SpeedPup.exe"
+    app.touch()
+    actual = tmp_path / "actual.exe"
+    actual.touch()
+    helper = tmp_path / "SpeedPupWorker.exe"
+    make_symlink(helper, actual)
+    runtime = worker.WorkerRuntime(app, "win32", True, helper)
+    with pytest.raises(OSError, match="executable is unavailable"):
+        worker.worker_command(worker.WorkerMode.SYSTEM_DNS, "localhost", runtime=runtime)
 
 
 @pytest.mark.parametrize("args", [

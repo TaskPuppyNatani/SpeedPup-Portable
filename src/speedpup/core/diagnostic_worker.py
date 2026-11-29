@@ -10,6 +10,7 @@ import io
 from pathlib import Path
 import re
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -36,7 +37,10 @@ class WorkerRuntime:
 
     @classmethod
     def current(cls) -> WorkerRuntime:
-        return cls(Path(sys.executable), sys.platform, bool(getattr(sys, "frozen", False)))
+        executable = Path(sys.executable)
+        frozen = bool(getattr(sys, "frozen", False))
+        helper = executable.parent / "SpeedPupWorker.exe" if frozen and sys.platform == "win32" else None
+        return cls(executable, sys.platform, frozen, helper)
 
 
 def _valid_arguments(mode: WorkerMode, args: Sequence[str]) -> bool:
@@ -53,8 +57,13 @@ def _windows_helper(runtime: WorkerRuntime) -> Path:
     if helper is None or not helper.is_absolute() or helper.suffix.lower() != ".exe":
         raise OSError("The packaged diagnostic worker executable is unavailable.")
     try:
+        info = helper.lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise OSError
         resolved = helper.resolve(strict=True)
-        if resolved.suffix.lower() != ".exe" or not resolved.is_file() or resolved.samefile(runtime.executable):
+        if (resolved.suffix.lower() != ".exe" or not resolved.is_file()
+                or resolved.parent != runtime.executable.resolve(strict=True).parent
+                or resolved.samefile(runtime.executable)):
             raise OSError
     except (OSError, RuntimeError, ValueError):
         raise OSError("The packaged diagnostic worker executable is unavailable.") from None

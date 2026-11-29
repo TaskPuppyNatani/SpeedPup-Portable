@@ -235,7 +235,7 @@ def resolve_frozen_launcher_context(
             )
 
     return LauncherContext(
-        LauncherKind.SOURCE_LAUNCHER,
+        LauncherKind.WINDOWS_EXE if platform_key == "win32" else LauncherKind.SOURCE_LAUNCHER,
         resolved_exe,
         runtime_tuple,
     )

@@ -1,4 +1,4 @@
-# Shared one-directory PyInstaller foundation (Linux + native macOS .app bundle).
+# Shared one-directory PyInstaller foundation.
 import os
 from pathlib import Path
 import platform
@@ -69,6 +69,25 @@ if sys.platform == "darwin":
             "LSMinimumSystemVersion": "14.0",
         },
     )
+elif sys.platform == "win32":
+    worker = Analysis(
+        [str(root / "packaging" / "windows_worker_entry.py")],
+        pathex=[str(root / "src")],
+        excludes=["pytest", "pip", "setuptools"],
+    )
+    worker_pyz = PYZ(worker.pure)
+    exe = EXE(
+        pyz, a.scripts, [], exclude_binaries=True, name="SpeedPup",
+        console=False, strip=False, upx=False,
+        icon=os.environ.get("SPEEDPUP_WINDOWS_ICON") or None,
+        version=os.environ.get("SPEEDPUP_WINDOWS_VERSION_FILE") or None,
+    )
+    worker_exe = EXE(
+        worker_pyz, worker.scripts, [], exclude_binaries=True,
+        name="SpeedPupWorker", console=True, strip=False, upx=False,
+    )
+    coll = COLLECT(exe, worker_exe, a.binaries, a.datas,
+                   strip=False, upx=False, name="SpeedPup")
 else:
     exe = EXE(
         pyz,

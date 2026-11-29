@@ -1,0 +1,15 @@
+# Windows portable packaging
+
+Build on native x86-64 Windows using Python 3.11 or later. Run `packaging/build-windows.ps1` from PowerShell. It creates a fresh isolated packaging environment and installs the exact versions in `packaging/requirements-windows.txt`. Each attempt uses a new environment and build directory, including when a prior environment is incomplete. The existing development environment supplies Python and is not modified. Internet access or a configured package source is needed for dependency installation.
+
+The script generates an ICO from `assets/TPK-Logo.png`, derives executable version information from `pyproject.toml`, builds the GUI and console worker, and writes the versioned ZIP and SHA-256 file under `dist`. It refuses to overwrite an existing ZIP. The ZIP contains the application directory, `_internal` runtime, license and notices, this document, and `portable.flag`.
+
+`SpeedPup.exe` is the windowed application. `SpeedPupWorker.exe` is the console-capable bundled helper used for DNS and diagnostic load processes. The GUI locates it beside its own executable and launches it without a console window. Worker requests are dispatched before GUI and storage initialization.
+
+An explicit `SPEEDPUP_DATA_DIR` takes precedence. With `portable.flag` beside the executable, history and settings reside in sibling `SpeedPup-data`. Remove the marker to use standard per-user storage. A storage error is reported without silently switching locations. Keep the entire application directory together when moving it.
+
+Run `packaging/verify-windows.ps1 -Zip <zip-path>` to check the SHA-256, archive members, x86-64 executable headers, basic frozen worker requests, GUI startup and shutdown in three storage modes, portable database creation, and override directory creation in a new extracted temporary directory. Standard history is initialized lazily and must be checked through interactive persistence. Load cancellation, helper failure, process cleanup, signing, and release readiness require additional verification. Verification evidence must be recorded from the actual build and test runs.
+
+For interactive acceptance, extract the ZIP into a directory containing spaces and launch `SpeedPup.exe` from a different working directory. Confirm the branding and that no console appears. Run a speed test and diagnostics, start and stop monitoring, and cancel a running operation. Confirm history persists after closing and reopening. Repeat after relocating the directory, after removing the portable marker, and with an explicit `SPEEDPUP_DATA_DIR`. Confirm portable data appears beside the executable and standard/override data appears in the selected location. Restore the marker before using portable mode again.
+
+Windows signing, supported Windows versions, SQLite/WAL safety on target removable media, and complete third-party dependency licensing require release review. This document does not assert public-release readiness.
