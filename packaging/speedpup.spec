@@ -1,7 +1,13 @@
-# Shared one-directory PyInstaller foundation.
+# Shared one-directory PyInstaller foundation (Linux + native macOS .app bundle).
+import os
 from pathlib import Path
+import platform
+import sys
+import tomllib
 
 root = Path(SPECPATH).parent
+version = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+
 a = Analysis(
     [str(root / "packaging" / "frozen_entry.py")],
     pathex=[str(root / "src")],
@@ -10,6 +16,68 @@ a = Analysis(
     excludes=["pytest", "pip", "setuptools"],
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="SpeedPup",
-          console=True, strip=False, upx=False)
-coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="SpeedPup")
+
+if sys.platform == "darwin":
+    target_arch = os.environ.get("SPEEDPUP_MACOS_TARGET_ARCH", "").strip() or platform.machine()
+    if target_arch not in ("arm64", "x86_64"):
+        raise SystemExit(
+            f"Unsupported macOS target_arch={target_arch!r}; expected independent 'arm64' or 'x86_64'."
+        )
+    icon_raw = os.environ.get("SPEEDPUP_MACOS_ICON", "").strip()
+    icon_path = None
+    if icon_raw:
+        resolved_icon = Path(icon_raw)
+        if not resolved_icon.is_file():
+            raise SystemExit(f"Configured macOS icon does not exist: {resolved_icon}")
+        icon_path = str(resolved_icon)
+    codesign_identity = os.environ.get("SPEEDPUP_MACOS_CODESIGN_IDENTITY", "").strip() or None
+    entitlements_raw = os.environ.get("SPEEDPUP_MACOS_ENTITLEMENTS", "").strip()
+    entitlements_file = None
+    if entitlements_raw:
+        resolved_entitlements = Path(entitlements_raw)
+        if not resolved_entitlements.is_file():
+            raise SystemExit(f"Configured macOS entitlements file does not exist: {resolved_entitlements}")
+        entitlements_file = str(resolved_entitlements)
+
+    exe = EXE(
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        name="SpeedPup",
+        console=False,
+        strip=False,
+        upx=False,
+        target_arch=target_arch,
+        codesign_identity=codesign_identity,
+        entitlements_file=entitlements_file,
+    )
+    coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="SpeedPup")
+    app = BUNDLE(
+        coll,
+        name="SpeedPup Portable.app",
+        icon=icon_path,
+        bundle_identifier="com.taskpuppykreations.speedpup-portable",
+        version=version,
+        info_plist={
+            "CFBundleDisplayName": "SpeedPup Portable",
+            "CFBundleName": "SpeedPup Portable",
+            "CFBundleShortVersionString": version,
+            "CFBundleVersion": version,
+            "NSHighResolutionCapable": True,
+            # Candidate minimum macOS matching PySide6-Essentials 6.12.0 wheel tag (macosx_14_0_universal2).
+            "LSMinimumSystemVersion": "14.0",
+        },
+    )
+else:
+    exe = EXE(
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        name="SpeedPup",
+        console=True,
+        strip=False,
+        upx=False,
+    )
+    coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="SpeedPup")

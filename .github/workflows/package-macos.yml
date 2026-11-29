@@ -1,0 +1,105 @@
+name: Package macOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      architecture:
+        description: macOS target architecture(s) to package
+        required: true
+        type: choice
+        default: both
+        options:
+          - arm64
+          - x86_64
+          - both
+
+permissions:
+  contents: read
+
+jobs:
+  package-macos:
+    name: macOS ${{ matrix.target.arch }} (${{ matrix.target.runner }})
+    runs-on: ${{ matrix.target.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: >-
+          ${{ fromJSON('{"arm64":[{"arch":"arm64","runner":"macos-15"}],"x86_64":[{"arch":"x86_64","runner":"macos-15-intel"}],"both":[{"arch":"arm64","runner":"macos-15"},{"arch":"x86_64","runner":"macos-15-intel"}]}')[inputs.architecture] }}
+    env:
+      TARGET_ARCH: ${{ matrix.target.arch }}
+      LOG_DIR: ${{ runner.temp }}/speedpup-macos-${{ matrix.target.arch }}-logs
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Verify runner OS and architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$LOG_DIR"
+          {
+            echo "Runner OS: $(uname -s)"
+            echo "Runner arch: $(uname -m)"
+            echo "Expected arch: $TARGET_ARCH"
+            sw_vers
+            test "$(uname -s)" = "Darwin"
+            test "$(uname -m)" = "$TARGET_ARCH"
+          } 2>&1 | tee "$LOG_DIR/01-runner-check.log"
+
+      - name: Build native macOS application bundle and ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$LOG_DIR"
+          start_s=$(date +%s)
+          ./packaging/build-macos.sh \
+            --arch "$TARGET_ARCH" \
+            --python "$(command -v python3)" \
+            --venv "$RUNNER_TEMP/speedpup-packaging-venv-$TARGET_ARCH" \
+            --metadata-out "$LOG_DIR/build-metadata-$TARGET_ARCH.txt" \
+            2>&1 | tee "$LOG_DIR/02-build-macos-$TARGET_ARCH.log"
+          end_s=$(date +%s)
+          echo "Build duration (s): $((end_s - start_s))" | tee -a "$LOG_DIR/02-build-macos-$TARGET_ARCH.log"
+
+      - name: Run native macOS artifact verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])')
+          APP_PATH="dist/macos-${TARGET_ARCH}/SpeedPup Portable.app"
+          ZIP_PATH="dist/SpeedPup-Portable-${VERSION}-macos-${TARGET_ARCH}.zip"
+          start_s=$(date +%s)
+          ./packaging/verify-macos-bundle.sh \
+            --app "$APP_PATH" \
+            --zip "$ZIP_PATH" \
+            --arch "$TARGET_ARCH" \
+            --log-dir "$LOG_DIR" \
+            2>&1 | tee "$LOG_DIR/03-verify-macos-$TARGET_ARCH.log"
+          end_s=$(date +%s)
+          echo "Verification duration (s): $((end_s - start_s))" | tee -a "$LOG_DIR/03-verify-macos-$TARGET_ARCH.log"
+
+      - name: Upload macOS package artifact and checksum
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: speedpup-portable-macos-${{ matrix.target.arch }}
+          path: |
+            dist/SpeedPup-Portable-*-macos-${{ matrix.target.arch }}.zip
+            dist/SpeedPup-Portable-*-macos-${{ matrix.target.arch }}.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build and verification logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: speedpup-portable-macos-${{ matrix.target.arch }}-logs
+          path: ${{ runner.temp }}/speedpup-macos-${{ matrix.target.arch }}-logs/
+          if-no-files-found: warn
+          retention-days: 14

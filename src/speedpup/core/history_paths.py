@@ -214,6 +214,12 @@ class LauncherContext:
         if not self.artifact.is_absolute():
             raise HistoryPathError("The portable launcher location must be absolute.")
         artifact = self.artifact.resolve(strict=True)
+        if any(parent.name == "AppTranslocation" for parent in artifact.parents):
+            raise HistoryPathError(
+                "Cannot determine the original application location while macOS Gatekeeper "
+                "App Translocation is active. Move the app with Finder or set SPEEDPUP_DATA_DIR "
+                "to enable persistent storage."
+            )
         expected_suffix = {
             LauncherKind.APPIMAGE: ".appimage",
             LauncherKind.WINDOWS_EXE: ".exe",

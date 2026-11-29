@@ -16,5 +16,6 @@ Thumbs.db
 
 # Isolated packaging environment and tools
 .packaging-venv/
+.packaging-venv-*/
 .packaging-tools/
 *.AppImage

@@ -131,6 +131,18 @@ def _looks_like_appdir_executable(executable: Path) -> bool:
     return False
 
 
+def _resolve_macos_app_bundle(executable: Path) -> Path | None:
+    """Resolve the outer ``.app`` bundle for ``<App>.app/Contents/MacOS/<exe>``."""
+    if len(executable.parents) < 3:
+        return None
+    if executable.parent.name != "MacOS" or executable.parents[1].name != "Contents":
+        return None
+    bundle = executable.parents[2]
+    if bundle.suffix.lower() != ".app" or not bundle.is_dir():
+        return None
+    return bundle
+
+
 def resolve_frozen_launcher_context(
     executable: Path,
     *,
@@ -212,6 +224,15 @@ def resolve_frozen_launcher_context(
 
         if _looks_like_appdir_executable(resolved_exe):
             return None
+
+    if platform_key == "darwin":
+        outer_app = _resolve_macos_app_bundle(resolved_exe)
+        if outer_app is not None:
+            return LauncherContext(
+                LauncherKind.MACOS_APP,
+                outer_app,
+                (outer_app / "Contents", *runtime_tuple),
+            )
 
     return LauncherContext(
         LauncherKind.SOURCE_LAUNCHER,
