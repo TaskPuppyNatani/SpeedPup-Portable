@@ -28,8 +28,15 @@ jobs:
           ${{ fromJSON('{"arm64":[{"arch":"arm64","runner":"macos-15"}],"x86_64":[{"arch":"x86_64","runner":"macos-15-intel"}],"both":[{"arch":"arm64","runner":"macos-15"},{"arch":"x86_64","runner":"macos-15-intel"}]}')[inputs.architecture] }}
     env:
       TARGET_ARCH: ${{ matrix.target.arch }}
-      LOG_DIR: ${{ runner.temp }}/speedpup-macos-${{ matrix.target.arch }}-logs
     steps:
+      - name: Initialize log directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOG_DIR="$RUNNER_TEMP/speedpup-macos-$TARGET_ARCH-logs"
+          mkdir -p "$LOG_DIR"
+          echo "LOG_DIR=$LOG_DIR" >> "$GITHUB_ENV"
+
       - name: Check out repository
         uses: actions/checkout@v7
 
