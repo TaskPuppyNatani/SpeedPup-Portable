@@ -9,9 +9,11 @@ if status is not None:
 
 from pathlib import Path
 from speedpup.app import main
-from speedpup.core.history_paths import LauncherContext, LauncherKind
+from speedpup.core.launcher_context import resolve_frozen_launcher_context
 
-raise SystemExit(main(launcher_context=LauncherContext(
-    LauncherKind.SOURCE_LAUNCHER, Path(sys.executable),
-    (Path(sys._MEIPASS),),
-)))
+meipass = getattr(sys, "_MEIPASS", None)
+launcher_context = resolve_frozen_launcher_context(
+    Path(sys.executable),
+    meipass=Path(meipass) if meipass else None,
+)
+raise SystemExit(main(launcher_context=launcher_context))

@@ -14,5 +14,7 @@ Thumbs.db
 /CODEX-USAGE-SUBAGENT-POLICYv*.MD
 /MODEL-NEUTRAL-USAGE-SUBAGENT-POLICYv*.MD
 
-# Isolated packaging environment
+# Isolated packaging environment and tools
 .packaging-venv/
+.packaging-tools/
+*.AppImage

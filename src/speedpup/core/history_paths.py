@@ -224,7 +224,7 @@ class LauncherContext:
             raise HistoryPathError("The portable launcher must identify the outer application artifact.")
         if any(
             parent.suffix.lower() == ".app"
-            or parent.name.startswith((".mount_", "_MEI"))
+            or parent.name.startswith((".mount_", "appimage_extracted_", "_MEI"))
             for parent in artifact.parents
         ) or any(artifact.is_relative_to(path.resolve()) for path in self.runtime_directories):
             raise HistoryPathError("Portable storage cannot be based on an application runtime directory.")

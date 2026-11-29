@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=SpeedPup Portable
+GenericName=Network Testing and Diagnostics
+Comment=Cross-platform network speed testing, live monitoring, and connection diagnostics
+Exec=SpeedPup
+Icon=speedpup-portable
+Categories=Network;Monitor;
+Terminal=false
+StartupNotify=true
