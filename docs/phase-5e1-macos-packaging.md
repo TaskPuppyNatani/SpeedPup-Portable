@@ -1,8 +1,9 @@
 # Phase 5E.1 — macOS Packaging Infrastructure
 
-> **Status:** Packaging infrastructure prepared on Linux. **No macOS application
-> bundle has been built or natively verified yet.** Actual native macOS builds,
-> runtime verification, and desktop acceptance belong to Phase 5E.2.
+> **Status:** Development builds for both architectures passed native hosted
+> builds and automated artifact verification. Interactive Finder and desktop
+> acceptance, final release verification, and public signing and notarization
+> remain pending.
 
 ## Architecture & Native Targets
 

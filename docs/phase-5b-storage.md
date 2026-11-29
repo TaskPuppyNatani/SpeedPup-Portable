@@ -71,13 +71,13 @@ point argument `main(launcher_context=...)` accepts a trusted
 `LauncherContext` for integration and disposable source-based acceptance.
 It is not a new public environment variable or command-line option.
 
-Future packaging layers must supply the absolute path of the real outer
+Frozen packaging supplies the absolute path of the real outer
 AppImage, GUI executable, or outer macOS `.app` bundle, and identify runtime
 roots to exclude. The artifact must exist. Never feed the resolver an
 AppImage mount, PyInstaller extraction directory, a path inside a bundle or
-an inferred path from an unrelated process. AppImage runtime discovery and
-extract-and-run, the packaged Windows launcher, and macOS Gatekeeper
-translocation are deferred to their respective packaging phases.
+an inferred path from an unrelated process. AppImage runtime discovery,
+extract-and-run, and the packaged Windows and macOS launchers are implemented.
+Native macOS Gatekeeper translocation acceptance remains pending.
 
 ## Native Linux acceptance with disposable data
 

@@ -1,7 +1,7 @@
 # Phase 5C.3 — Linux x86-64 AppImage
 
-> **Status:** Development artifact pending native desktop acceptance and final
-> release verification. Do not publish as a production release.
+> **Status:** The development AppImage passed native desktop acceptance.
+> Final release verification remains pending.
 
 ## Overview
 

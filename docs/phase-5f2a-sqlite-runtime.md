@@ -88,7 +88,7 @@ release_logs=$(mktemp -d "${TMPDIR:-/tmp}/speedpup-sqlite-macos.XXXXXXXX")
 arch=$(uname -m)
 packaging/build-macos.sh --arch "$arch" --metadata-out "$release_logs/metadata.txt" \
     2>&1 | tee "$release_logs/build.log" &&
-packaging/verify-macos-bundle.sh --arch "$arch" \
+packaging/verify-macos-bundle.sh --arch "$arch" --development \
     --app "dist/macos-$arch/SpeedPup Portable.app" \
     --zip "dist/SpeedPup-Portable-0.1.0-macos-$arch.zip" \
     2>&1 | tee "$release_logs/verify.log"
