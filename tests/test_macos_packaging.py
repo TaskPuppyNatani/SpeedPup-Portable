@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import ast
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
+import sys
+
+import pytest
 
 from speedpup.core.diagnostic_worker import WorkerMode, WorkerRuntime, worker_command
 from speedpup.core.history_paths import (
@@ -72,7 +75,7 @@ def test_synthetic_macos_outer_bundle_and_storage_precedence(tmp_path: Path, mon
     standard = resolve_storage_configuration(context, env={})
     assert standard.mode is StorageMode.STANDARD
     assert standard.error is None
-    assert resolve_data_dir(env={}, platform_name="darwin", home="/Users/tester") == Path(
+    assert resolve_data_dir(env={}, platform_name="darwin", home="/Users/tester") == PurePosixPath(
         "/Users/tester/Library/Application Support/SpeedPup Portable"
     )
 
@@ -166,6 +169,7 @@ def test_synthetic_macos_host_command_environment_preserves_sbin_path_and_cleans
     assert env_linux["LD_LIBRARY_PATH"] == "/orig"
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Requires a native Linux shell")
 def test_macos_scripts_fail_predictably_on_non_macos_hosts() -> None:
     build_result = subprocess.run(
         ["bash", str(REPO_ROOT / "packaging" / "build-macos.sh"), "--arch", "arm64"],
