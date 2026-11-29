@@ -4,14 +4,6 @@ set -euo pipefail
 # Assemble a Type 2 Linux x86_64 AppImage around the Phase 5C.2 PyInstaller build.
 # Pinned upstream tools are verified by SHA-256 and cached under .packaging-tools/.
 
-APPIMAGETOOL_VERSION="1.9.1"
-APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage"
-APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
-
-TYPE2_RUNTIME_TAG="20251108"
-TYPE2_RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/${TYPE2_RUNTIME_TAG}/runtime-x86_64"
-TYPE2_RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
-
 REBUILD_PYINSTALLER=0
 for arg in "$@"; do
     case "$arg" in
@@ -50,15 +42,24 @@ if [ -z "$VERSION" ]; then
     exit 1
 fi
 
-if [ "$REBUILD_PYINSTALLER" -eq 1 ] || [ ! -x "$ROOT/dist/SpeedPup/SpeedPup" ] || [ ! -d "$ROOT/dist/SpeedPup/_internal" ] || [ ! -f "$ROOT/build/speedpup-portable.png" ]; then
+if [ "$REBUILD_PYINSTALLER" -eq 1 ] || [ ! -x "$ROOT/dist/SpeedPup/SpeedPup" ] || [ ! -f "$ROOT/dist/SpeedPup/_internal/distribution/build-inputs.json" ] || [ ! -f "$ROOT/build/speedpup-portable.png" ]; then
     echo "Building PyInstaller one-directory distribution..."
     "$ROOT/packaging/build-linux.sh"
 fi
 
-"$PYTHON_BIN" -I -B packaging/verify-sqlite.py "$ROOT/dist/SpeedPup/SpeedPup"
-
 TOOLS_DIR="$ROOT/.packaging-tools"
 mkdir -p "$TOOLS_DIR"
+tool_pins=$("$PYTHON_BIN" -I -B -c '
+import json, pathlib
+pins = json.loads(pathlib.Path("packaging/appimage-tools.json").read_text())
+for name in ("appimagetool", "runtime"):
+    tool = pins[name]
+    print(tool["url"], tool["sha256"])
+')
+{
+    read -r APPIMAGETOOL_URL APPIMAGETOOL_SHA256
+    read -r TYPE2_RUNTIME_URL TYPE2_RUNTIME_SHA256
+} <<< "$tool_pins"
 
 fetch_verified_tool() {
     local dest="$1"
@@ -77,11 +78,11 @@ fetch_verified_tool() {
     fi
 }
 
-APPIMAGETOOL="$TOOLS_DIR/appimagetool-${APPIMAGETOOL_VERSION}-x86_64.AppImage"
-RUNTIME_FILE="$TOOLS_DIR/runtime-${TYPE2_RUNTIME_TAG}-x86_64"
+APPIMAGETOOL="$TOOLS_DIR/appimagetool-$APPIMAGETOOL_SHA256.AppImage"
+RUNTIME_FILE="$TOOLS_DIR/runtime-$TYPE2_RUNTIME_SHA256"
 
-fetch_verified_tool "$APPIMAGETOOL" "$APPIMAGETOOL_URL" "$APPIMAGETOOL_SHA256" "appimagetool ${APPIMAGETOOL_VERSION}"
-fetch_verified_tool "$RUNTIME_FILE" "$TYPE2_RUNTIME_URL" "$TYPE2_RUNTIME_SHA256" "type2-runtime ${TYPE2_RUNTIME_TAG}"
+fetch_verified_tool "$APPIMAGETOOL" "$APPIMAGETOOL_URL" "$APPIMAGETOOL_SHA256" "appimagetool"
+fetch_verified_tool "$RUNTIME_FILE" "$TYPE2_RUNTIME_URL" "$TYPE2_RUNTIME_SHA256" "type2-runtime"
 chmod +x "$APPIMAGETOOL"
 
 APPDIR="$ROOT/build/appimage/SpeedPup.AppDir"
@@ -107,6 +108,7 @@ ln -s "speedpup-portable.png" "$APPDIR/.DirIcon"
 cp -a "$ROOT/dist/SpeedPup/SpeedPup" "$APPDIR/usr/lib/speedpup/SpeedPup"
 cp -a "$ROOT/dist/SpeedPup/_internal" "$APPDIR/usr/lib/speedpup/_internal"
 ln -s "../lib/speedpup/SpeedPup" "$APPDIR/usr/bin/SpeedPup"
+cp packaging/appimage-tools.json "$APPDIR/usr/lib/speedpup/_internal/distribution/appimage-tools.json"
 
 # Guard against bundling unrelated development or sensitive files.
 UNWANTED=$(find "$APPDIR" \( \
@@ -137,8 +139,13 @@ ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" \
     "$candidate"
 
 chmod 0755 "$candidate"
-APPIMAGE_EXTRACT_AND_RUN=1 "$PYTHON_BIN" -I -B packaging/verify-sqlite.py "$candidate"
+(
+    cd "$staging"
+    sha256sum "${candidate##*/}" > "${candidate##*/}.sha256"
+)
+"$PYTHON_BIN" -I -B packaging/distribution.py appimage "$candidate" --development
 mv -f "$candidate" "$OUTPUT"
+mv -f "$candidate.sha256" "$OUTPUT.sha256"
 
 SIZE_BYTES=$(stat -c '%s' "$OUTPUT")
 SHA256=$(sha256sum "$OUTPUT" | awk '{print $1}')

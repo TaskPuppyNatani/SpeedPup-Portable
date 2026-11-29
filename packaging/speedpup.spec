@@ -4,13 +4,15 @@ import os
 from pathlib import Path
 import platform
 import sys
+from tempfile import mkdtemp
 import tomllib
 
 root = Path(SPECPATH).parent
 version = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-sys.path.insert(0, str(root / "src"))
-from speedpup.core.release_sqlite import PROVENANCE_FILE, identify_runtime, verify_collected_carrier
-sys.path.pop(0)
+sys.path[:0] = [str(root / "src"), str(root / "packaging")]
+from speedpup.core.release_sqlite import PROVENANCE_FILE, identify_runtime, native_target, verify_collected_carrier
+from distribution import stage
+del sys.path[:2]
 
 runtime_report = {}
 identify_runtime(runtime_report)
@@ -30,6 +32,12 @@ a = Analysis(
 )
 verify_collected_carrier(a.binaries)
 pyz = PYZ(a.pure)
+
+def compliance(analyses, *executables):
+    path = Path(mkdtemp(prefix="compliance-", dir=workpath)) / "distribution"
+    stage(path, native_target(), runtime_report["provenance"], a.binaries, analyses,
+          [exe.exefiles[0][1] for exe in executables])
+    return Tree(str(path), prefix="distribution")
 
 if sys.platform == "darwin":
     target_arch = os.environ.get("SPEEDPUP_MACOS_TARGET_ARCH", "").strip() or platform.machine()
@@ -66,7 +74,8 @@ if sys.platform == "darwin":
         codesign_identity=codesign_identity,
         entitlements_file=entitlements_file,
     )
-    coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="SpeedPup")
+    coll = COLLECT(exe, a.binaries, a.datas, compliance([a], exe),
+                   strip=False, upx=False, name="SpeedPup")
     app = BUNDLE(
         coll,
         name="SpeedPup Portable.app",
@@ -100,7 +109,7 @@ elif sys.platform == "win32":
         worker_pyz, worker.scripts, [], exclude_binaries=True,
         name="SpeedPupWorker", console=True, strip=False, upx=False,
     )
-    coll = COLLECT(exe, worker_exe, a.binaries, a.datas,
+    coll = COLLECT(exe, worker_exe, a.binaries, a.datas, compliance([a, worker], exe, worker_exe),
                    strip=False, upx=False, name="SpeedPup")
 else:
     exe = EXE(
@@ -113,4 +122,5 @@ else:
         strip=False,
         upx=False,
     )
-    coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="SpeedPup")
+    coll = COLLECT(exe, a.binaries, a.datas, compliance([a], exe),
+                   strip=False, upx=False, name="SpeedPup")

@@ -1,28 +1,19 @@
 param(
     [Parameter(Mandatory = $true)][string]$Zip,
-    [string]$Python = 'python'
+    [string]$Python = 'python',
+    [switch]$Development
 )
 $ErrorActionPreference = 'Stop'
 $Zip = (Resolve-Path -LiteralPath $Zip).Path
-$checksum = (Get-Content -LiteralPath ($Zip + '.sha256') -Raw).Trim().Split(' ')[0]
-$actual = (Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($checksum -ne $actual) { throw 'SHA-256 mismatch.' }
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$archive = [IO.Compression.ZipFile]::OpenRead($Zip)
-try {
-    foreach ($entry in $archive.Entries) {
-        $name = $entry.FullName.Replace('\', '/')
-        if ($name.StartsWith('/') -or $name -match '(^|/)\.\.(/|$)' -or $name.Contains(':')) {
-            throw "Unsafe ZIP member: $name"
-        }
-        if ($name -match '(?i)(^|/)(\.venv|tests|__pycache__|portable-data)(/|$)|\.sqlite3|\.log$|mockup|policy.*\.md$') {
-            throw "Unexpected ZIP member: $name"
-        }
-    }
-} finally { $archive.Dispose() }
+$distribution = Join-Path $PSScriptRoot 'distribution.py'
+& $Python -I -B $distribution zip $Zip windows
+if ($LASTEXITCODE -ne 0) { throw 'ZIP integrity verification failed.' }
 $extract = Join-Path ([IO.Path]::GetTempPath()) ('SpeedPup verification ' + [guid]::NewGuid().ToString('N'))
 Expand-Archive -LiteralPath $Zip -DestinationPath $extract
 $app = Join-Path $extract 'SpeedPup'
+$reviewMode = if ($Development) { @('--development') } else { @() }
+& $Python -I -B $distribution tree $app windows @reviewMode
+if ($LASTEXITCODE -ne 0) { throw 'Distribution verification failed.' }
 foreach ($name in @('SpeedPup.exe', 'SpeedPupWorker.exe', 'portable.flag', 'LICENSE', 'THIRD_PARTY_NOTICES.md')) {
     if (-not (Test-Path -LiteralPath (Join-Path $app $name) -PathType Leaf)) { throw "Missing $name" }
 }

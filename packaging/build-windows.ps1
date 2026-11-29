@@ -23,7 +23,8 @@ $runtimePython = Join-Path $runtime 'python\python.exe'
 & $runtimePython -I -m venv $venv
 if ($LASTEXITCODE -ne 0) { throw "Virtual environment creation failed: $venv" }
 $packPython = Join-Path $venv 'Scripts\python.exe'
-& $packPython -m pip install --disable-pip-version-check --no-input -r (Join-Path $PSScriptRoot 'requirements-windows.txt')
+$report = Join-Path $work 'wheels.json'
+& $packPython -I -m pip install --disable-pip-version-check --no-input --require-hashes --only-binary=:all: --force-reinstall --report $report -r (Join-Path $PSScriptRoot 'requirements-windows.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Installing packaging dependencies failed.' }
 & $packPython -m pip check
 if ($LASTEXITCODE -ne 0) { throw 'Packaging dependency check failed.' }
@@ -33,6 +34,8 @@ if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+(\.\d+){0,3}$') { throw 'Inv
 if ($LASTEXITCODE -ne 0) { throw 'Resource generation failed.' }
 $previousIcon = $env:SPEEDPUP_WINDOWS_ICON
 $previousVersionFile = $env:SPEEDPUP_WINDOWS_VERSION_FILE
+$previousPipReport = $env:SPEEDPUP_PIP_REPORT
+$env:SPEEDPUP_PIP_REPORT = $report
 $env:SPEEDPUP_WINDOWS_ICON = Join-Path $work 'speedpup.ico'
 $env:SPEEDPUP_WINDOWS_VERSION_FILE = Join-Path $work 'version.txt'
 try {
@@ -41,6 +44,7 @@ try {
 } finally {
     $env:SPEEDPUP_WINDOWS_ICON = $previousIcon
     $env:SPEEDPUP_WINDOWS_VERSION_FILE = $previousVersionFile
+    $env:SPEEDPUP_PIP_REPORT = $previousPipReport
 }
 $app = Join-Path $dist 'SpeedPup'
 foreach ($file in @('SpeedPup.exe', 'SpeedPupWorker.exe')) {
@@ -49,9 +53,7 @@ foreach ($file in @('SpeedPup.exe', 'SpeedPupWorker.exe')) {
 & $Python -I -B (Join-Path $PSScriptRoot 'verify-sqlite.py') (Join-Path $app 'SpeedPup.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Frozen SQLite verification failed.' }
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD_PARTY_NOTICES.md') -Destination $app
-Copy-Item -LiteralPath (Join-Path $root 'docs\phase-5d-windows-packaging.md'), (Join-Path $root 'docs\phase-5f2a-sqlite-runtime.md') -Destination $app
-& $packPython (Join-Path $PSScriptRoot 'windows_notices.py') (Join-Path $app 'third-party-licenses')
-if ($LASTEXITCODE -ne 0) { throw 'Dependency license collection failed.' }
+Copy-Item -LiteralPath (Join-Path $root 'docs\phase-5d-windows-packaging.md'), (Join-Path $root 'docs\phase-5f2a-sqlite-runtime.md'), (Join-Path $root 'docs\phase-5f2b-distribution.md') -Destination $app
 Set-Content -LiteralPath (Join-Path $app 'portable.flag') -Value 'Remove this file to use per-user storage.' -Encoding utf8
 $output = Join-Path $root 'dist'
 New-Item -ItemType Directory -Path $output -Force | Out-Null

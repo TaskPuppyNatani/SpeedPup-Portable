@@ -245,6 +245,8 @@ The following unresolved release items carry forward beyond Phase 5C.3:
 
 - Run the [frozen SQLite probe](phase-5f2a-sqlite-runtime.md) on the final AppImage and retain its report.
 - Establish reproducible release build inputs beyond the pinned CPython archive and isolated venv.
+- Keep the mandatory AppImage SHA-256 sidecar and complete the
+  [distribution and corresponding-source review](phase-5f2b-distribution.md).
 - Complete third-party dependency and licensing inventory for bundled binaries.
 - Establishing and testing a minimum supported Linux distribution and glibc floor on clean VMs/containers.
 - Native verification of successful frozen upload load generation and post-cancellation child-process cleanup.

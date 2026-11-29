@@ -128,7 +128,9 @@ rm -rf "$VENV_DIR"
 VENV_PYTHON="$VENV_DIR/bin/python"
 VENV_PIP="$VENV_DIR/bin/pip"
 
-"$VENV_PIP" install --disable-pip-version-check --no-input -r "$ROOT/packaging/requirements-macos.txt"
+report="$BUILD_ROOT/wheels.json"
+"$VENV_PIP" install --disable-pip-version-check --no-input --require-hashes \
+    --only-binary=:all: --force-reinstall --report "$report" -r "$ROOT/packaging/requirements-macos.txt"
 "$VENV_PIP" check
 
 VERSION=$("$VENV_PYTHON" -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])')
@@ -192,6 +194,7 @@ mkdir -p "$DIST_SUBDIR" "$WORK_DIR"
 
 SPEEDPUP_MACOS_TARGET_ARCH="$TARGET_ARCH" \
 SPEEDPUP_MACOS_ICON="$ICNS_PATH" \
+SPEEDPUP_PIP_REPORT="$report" \
 "$VENV_PYTHON" -I -B -m PyInstaller \
     --noconfirm \
     --clean \

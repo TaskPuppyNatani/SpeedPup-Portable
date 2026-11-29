@@ -153,6 +153,8 @@ SpeedPup Portable.app/
 ## Manual GitHub Actions Workflow & Phase 5E.2 Procedure
 
 - **Workflow file:** `.github/workflows/package-macos.yml` (`Package macOS`)
+- The hosted workflow collects a development inventory. Run the native verifier
+  without `--development` for the [final distribution review](phase-5f2b-distribution.md).
 - **Trigger:** Manual `workflow_dispatch` only (does not run on pushes or PRs;
   does not publish GitHub Releases; `.github/workflows/ci.yml` untouched).
 - **Input:** `architecture` (`arm64`, `x86_64`, or `both`).

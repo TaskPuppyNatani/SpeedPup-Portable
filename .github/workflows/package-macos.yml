@@ -87,6 +87,7 @@ jobs:
             --zip "$ZIP_PATH" \
             --arch "$TARGET_ARCH" \
             --log-dir "$LOG_DIR" \
+            --development \
             2>&1 | tee "$LOG_DIR/03-verify-macos-$TARGET_ARCH.log"
           end_s=$(date +%s)
           echo "Verification duration (s): $((end_s - start_s))" | tee -a "$LOG_DIR/03-verify-macos-$TARGET_ARCH.log"

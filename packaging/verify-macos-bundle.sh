@@ -8,16 +8,20 @@ set -euo pipefail
 APP_BUNDLE=""
 ZIP_PATH=""
 EXPECTED_ARCH=""
+review_mode=""
 LOG_DIR=""
 
 usage() {
     cat <<'USAGE'
-Usage: packaging/verify-macos-bundle.sh --app PATH --zip PATH --arch arm64|x86_64 [--log-dir DIR]
+Usage: packaging/verify-macos-bundle.sh --app PATH --zip PATH --arch arm64|x86_64 [--log-dir DIR] [--development]
 USAGE
 }
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --development)
+            review_mode="--development"
+            ;;
         --app)
             shift
             APP_BUNDLE="${1:-}"
@@ -71,6 +75,8 @@ if [ -n "$LOG_DIR" ]; then
 fi
 
 echo "=== 1. Bundle structure & Info.plist metadata ==="
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+python3 -I -B "$script_dir/distribution.py" zip "$ZIP_PATH" macos
 EXE="$APP_BUNDLE/Contents/MacOS/SpeedPup"
 PLIST="$APP_BUNDLE/Contents/Info.plist"
 test -d "$APP_BUNDLE"
@@ -311,17 +317,16 @@ test ! -e "$TMP_ROOT/relocated/SpeedPup-data"
 test ! -e "$TMP_ROOT/ov-home/Library/Application Support/SpeedPup Portable"
 
 echo "=== 7. Distributable ZIP checksum & extraction integrity ==="
-ZIP_DIR=$(cd -- "$(dirname -- "$ZIP_PATH")" && pwd)
-ZIP_BASE=$(basename -- "$ZIP_PATH")
-if [ -f "${ZIP_PATH}.sha256" ]; then
-    (cd "$ZIP_DIR" && shasum -a 256 -c "${ZIP_BASE}.sha256")
-fi
 mkdir -p "$TMP_ROOT/unzipped"
 ditto -x -k "$ZIP_PATH" "$TMP_ROOT/unzipped"
 test -d "$TMP_ROOT/unzipped/SpeedPup Portable.app"
 test -x "$TMP_ROOT/unzipped/SpeedPup Portable.app/Contents/MacOS/SpeedPup"
 codesign --verify --deep --strict --verbose=2 "$TMP_ROOT/unzipped/SpeedPup Portable.app"
-script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+python3 -I -B "$script_dir/distribution.py" tree "$TMP_ROOT/unzipped/SpeedPup Portable.app" macos ${review_mode:+"$review_mode"}
 python3 -I -B "$script_dir/verify-sqlite.py" "$TMP_ROOT/unzipped/SpeedPup Portable.app/Contents/MacOS/SpeedPup"
 
-echo "ALL AUTOMATED MACOS ARTIFACT VERIFICATION GATES PASSED ($EXPECTED_ARCH)."
+if [ -n "$review_mode" ]; then
+    echo "Automated macOS development checks passed ($EXPECTED_ARCH)."
+else
+    echo "Automated macOS release artifact checks passed ($EXPECTED_ARCH)."
+fi

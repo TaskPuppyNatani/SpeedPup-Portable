@@ -12,4 +12,7 @@ Run `packaging/verify-windows.ps1 -Zip <zip-path>` to check the SHA-256, archive
 
 For interactive acceptance, extract the ZIP into a directory containing spaces and launch `SpeedPup.exe` from a different working directory. Confirm the branding and that no console appears. Run a speed test and diagnostics, start and stop monitoring, and cancel a running operation. Confirm history persists after closing and reopening. Repeat after relocating the directory, after removing the portable marker, and with an explicit `SPEEDPUP_DATA_DIR`. Confirm portable data appears beside the executable and standard/override data appears in the selected location. Restore the marker before using portable mode again.
 
-Windows signing, supported Windows versions, SQLite/WAL safety on target removable media, and complete third-party dependency licensing require release review. This document does not assert public-release readiness.
+The [distribution review](phase-5f2b-distribution.md) is required for public
+release verification. Use `-Development` only to collect an inventory and
+run the development checks. Windows signing, supported Windows versions,
+and SQLite/WAL safety on target removable media also require release review.
