@@ -16,3 +16,45 @@ The [distribution review](phase-5f2b-distribution.md) is required for public
 release verification. Use `-Development` only to collect an inventory and
 run the development checks. Windows signing, supported Windows versions,
 and SQLite/WAL safety on target removable media also require release review.
+
+## Frozen Windows host-command acceptance
+
+Frozen Windows starts `ping.exe` and Windows PowerShell by absolute path
+from the native system directory and uses that directory as the child's
+working directory. The child PATH excludes bundle-rooted entries and
+relative entries. SpeedPup clears the inherited PyInstaller DLL directory
+for host process creation, then restores the directory read before launch.
+One process-wide lock covers host creation and both bundled worker
+creation sites. It is released before waiting on a child. A failed
+restoration terminates any host child created during that attempt and
+blocks further coordinated launches until restart. The application
+reports an unavailable probe or falls back from route discovery.
+
+Linux tests simulate Windows process creation, including concurrent
+worker launch, launch exceptions, restoration failure, PATH filtering,
+console flags, and route timeout. The final Windows ZIP still needs
+the following native checks:
+
+1. Extract the final ZIP to a disposable path with spaces. In PowerShell,
+   set `SPEEDPUP_DATA_DIR` to a new temporary directory, prepend the copied
+   app's `_internal` and a bundle subdirectory to the session PATH, and
+   start `SpeedPup.exe` with the extracted app directory as its working
+   directory. Capture process creation and image loads with Process Monitor
+   filtered to `ping.exe`, `powershell.exe`, and `SpeedPupWorker.exe`.
+2. Start Live Monitor in Automatic mode. Within 10 seconds, confirm a
+   PowerShell route query launched from System32 and compare its selected
+   adapter with the lowest-metric active default route. A fallback selection
+   alone is insufficient. Run Quick diagnostics with a reachable gateway or
+   approved probe target. Confirm the System32 ping subprocess and a valid
+   ICMP response. Check both host process traces for any image loaded from the
+   copied bundle and verify that no console window appeared.
+3. Run Standard diagnostics using system DNS. Confirm `SpeedPupWorker.exe`
+   starts from beside the GUI executable, loads its bundled runtime, and
+   returns a DNS result. With explicit authorization for load traffic, start
+   Full diagnostics, cancel after the load helper starts, and verify the UI
+   returns to idle and the helper exits within 10 seconds. Otherwise record
+   the active-load cancellation check as pending. Leave Automatic monitoring
+   enabled during these checks so its route refresh can overlap worker runs.
+4. Close the application and confirm there are no remaining children of
+   that application instance. Save the relevant process paths, module loads,
+   and exit observations. Use only disposable storage for these checks.

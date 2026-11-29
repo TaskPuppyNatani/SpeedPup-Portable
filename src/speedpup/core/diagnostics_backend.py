@@ -23,6 +23,7 @@ from .diagnostics import (
 )
 from .diagnostic_ping import ping_once
 from .diagnostic_worker import WorkerMode, WorkerRuntime, worker_command, worker_pipe_options
+from .process_environment import bundled_worker_launch
 from .bufferbloat import grade_increase, mean_if_covered, run_load_stage
 from .diagnostic_trace import start_trace, finish_trace, record as trace_record, enabled as trace_enabled
 from .monitor import PsutilProvider
@@ -89,9 +90,9 @@ def _clamp_fraction(value: float) -> float:
 def _system_dns(host, event, *, runtime: WorkerRuntime | None = None):
     """Isolate potentially blocking OS resolution in a cancellable subprocess."""
     _cancel(event)
-    proc = subprocess.Popen(
-        worker_command(WorkerMode.SYSTEM_DNS, host, runtime=runtime), **worker_pipe_options(),
-    )
+    command = worker_command(WorkerMode.SYSTEM_DNS, host, runtime=runtime)
+    with bundled_worker_launch():
+        proc = subprocess.Popen(command, **worker_pipe_options())
     start = time.monotonic()
     try:
         while proc.poll() is None:

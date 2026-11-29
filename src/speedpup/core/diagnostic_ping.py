@@ -12,7 +12,7 @@ import time
 from threading import Event
 
 from .diagnostics import DiagnosticsCancelled
-from .process_environment import host_command_environment
+from .process_environment import host_command_environment, spawn_host_command
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +44,7 @@ def ping_once(address: str, cancel_event: Event | None = None, *, system: str | 
         options["env"] = host_command_environment()
         if platform.system() == "Windows" and hasattr(subprocess, "CREATE_NO_WINDOW"):
             options["creationflags"] = subprocess.CREATE_NO_WINDOW
-        proc = subprocess.Popen(args, **options)
+        proc = spawn_host_command(args, **options)
     except (OSError, ValueError) as exc:
         return PingSample(None, unavailable_reason=str(exc))
     deadline = time.monotonic() + 2.5

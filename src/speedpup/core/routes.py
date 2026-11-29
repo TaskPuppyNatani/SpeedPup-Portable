@@ -14,6 +14,7 @@ import base64
 import binascii
 import ipaddress
 import json
+import logging
 import os
 from pathlib import Path
 import platform
@@ -21,7 +22,9 @@ import struct
 import subprocess
 from typing import Any
 
-from .process_environment import host_command_environment
+from .process_environment import (
+    HostCommandIsolationError, frozen_windows, host_command_environment, spawn_host_command,
+)
 
 
 _COMMAND_TIMEOUT_SECONDS = 3.0
@@ -237,28 +240,40 @@ def _safe_ifscope_name(interface: str) -> bool:
 
 
 def _run_local_command(arguments: list[str]) -> subprocess.CompletedProcess[str] | None:
+    try:
+        return _run_local_command_checked(arguments)
+    except HostCommandIsolationError as exc:
+        logging.getLogger(__name__).warning("%s", exc)
+        return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _run_local_command_checked(arguments: list[str]) -> subprocess.CompletedProcess[str]:
     environment = host_command_environment()
     # The macOS route utility's field labels are parsed below.  Its C locale
     # keeps those labels stable; the interface value itself remains Unicode.
     environment["LC_ALL"] = "C"
     environment["LANG"] = "C"
     options: dict[str, object] = {
-        "capture_output": True,
-        "check": False,
         "encoding": "utf-8",
         "errors": "replace",
         "env": environment,
-        "timeout": _COMMAND_TIMEOUT_SECONDS,
     }
     if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
         options["creationflags"] = subprocess.CREATE_NO_WINDOW
-    try:
-        return subprocess.run(
-            arguments,
-            **options,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
+    if not frozen_windows():
+        return subprocess.run(arguments, capture_output=True, check=False, timeout=_COMMAND_TIMEOUT_SECONDS, **options)
+
+    # Restore the parent DLL setting before waiting for PowerShell to finish.
+    with spawn_host_command(arguments, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=_COMMAND_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            raise
+        return subprocess.CompletedProcess(arguments, process.returncode, stdout, stderr)
 
 
 def _macos_default_route_interface() -> str | None:

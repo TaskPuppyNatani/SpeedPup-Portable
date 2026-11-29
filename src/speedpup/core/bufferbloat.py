@@ -22,6 +22,7 @@ from .diagnostic_worker import (
     WorkerMode, WorkerRuntime, worker_command, worker_pipe_options,
 )
 from .models import Server
+from .process_environment import bundled_worker_launch
 from .servers import server_from_entry, server_to_entry
 
 
@@ -244,9 +245,9 @@ def run_load_stage(direction, target, start, cancel_event, report, budget_mib=12
     if cancel_event is not None and cancel_event.is_set():
         raise DiagnosticsCancelled('Diagnostics cancelled')
     try:
-        proc = subprocess.Popen(
-            worker_command(WorkerMode.LOAD, direction, str(budget_mib), runtime=runtime), **options,
-        )
+        command = worker_command(WorkerMode.LOAD, direction, str(budget_mib), runtime=runtime)
+        with bundled_worker_launch():
+            proc = subprocess.Popen(command, **options)
     except (OSError, ValueError) as exc:
         trace_record('stage_launch_failed', direction=direction, error_type=type(exc).__name__)
         return LoadResult((), False, 'Load process could not start', failure_codes=('child_launch_failed',))
