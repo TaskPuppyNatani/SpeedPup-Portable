@@ -4,12 +4,13 @@ The Linux one-directory build is at `dist/SpeedPup/SpeedPup`. It is a
 local build, not an AppImage or a release artifact. The executable and
 `_internal` directory must be moved together.
 
-Build on Linux x86-64 with Python 3.12.3:
+Build on Linux x86-64 using Python 3.11+ to bootstrap the
+[pinned release runtime](phase-5f2a-sqlite-runtime.md):
 
 ```bash
-python3 -m venv --system-site-packages .packaging-venv
-.packaging-venv/bin/pip install -r packaging/requirements-linux.txt
-packaging/build-linux.sh
+set -o pipefail
+build_log=$(mktemp /tmp/speedpup-onedir.XXXXXXXX)
+packaging/build-linux.sh 2>&1 | tee "$build_log"
 ```
 
 The build uses the shared spec, a thin early-dispatch launcher, the existing
@@ -20,14 +21,12 @@ GUI or selecting storage. For this intermediate distribution the executable
 is the trusted outer launcher. A sibling `portable.flag` selects its
 `SpeedPup-data` directory. An explicit `SPEEDPUP_DATA_DIR` has precedence.
 
-The build on the development laptop used Python 3.12.3, PyInstaller 6.22.0,
+The original Phase 5C.2 build on the development laptop used Python 3.12.3, PyInstaller 6.22.0,
 hooks 2026.10, Qt/PySide6 Essentials 6.12.0, Shiboken 6.12.0, psutil 7.2.2,
 SQLite 3.45.1, Linux x86-64 and glibc 2.39. Dependencies are pinned in
-`packaging/requirements-linux.txt`. The environment uses system site
-packages, so the Python installation, its shared libraries, SQLite and OS
-packages remain build inputs. These pins alone do not make the result
-bit-for-bit reproducible. SQLite 3.45.1 predates the documented WAL-reset
-fix and is a release compatibility issue to address in the packaging gate.
+`packaging/requirements-linux.txt`. Current builds use a clean venv based
+on the pinned CPython 3.12.16 archive and verify SQLite in the frozen
+executable. These pins do not establish bit-for-bit reproducibility.
 
 The executable dynamically needs the host loader, glibc, libdl, libpthread
 and libz. Qt graphics and platform plugins have additional host dependencies.

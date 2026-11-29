@@ -16,13 +16,13 @@ The version is derived automatically from `pyproject.toml`.
 
 ## Build Prerequisites
 
-- Linux `x86_64` host with the isolated `.packaging-venv` from
-  [Phase 5C.2](phase-5c2-pyinstaller.md) (`Python 3.12.3`, `PyInstaller 6.22.0`,
-  `PySide6-Essentials 6.12.0`, `shiboken6 6.12.0`, `psutil 7.2.2`).
+- Linux `x86_64` host with a bootstrap Python 3.11+ and access to the
+  [pinned release runtime and packaging inputs](phase-5f2a-sqlite-runtime.md).
 - `curl`, `sha256sum`, standard POSIX utilities (`install`, `cp`, `ln`, `stat`),
   and optionally `desktop-file-validate` (also bundled inside `appimagetool`).
-- Network access on first run only to fetch the two pinned upstream AppImage
-  tools into `.packaging-tools/` (git-ignored). Subsequent builds run offline.
+- Network access to fetch the pinned AppImage tools into `.packaging-tools/`
+  (git-ignored). Rebuilding the one-directory input also needs the pinned
+  CPython archive and packaging wheels.
 
 ## Pinned AppImage Tooling & Integrity Evidence
 
@@ -243,8 +243,8 @@ touch "$accept_dir/app/portable.flag"
 
 The following unresolved release items carry forward beyond Phase 5C.3:
 
-- SQLite `3.45.1` WAL-reset fix verification or upgrade to a corrected SQLite build.
-- Controlled, clean-room reproducible build inputs (removing `--system-site-packages` dependency).
+- Run the [frozen SQLite probe](phase-5f2a-sqlite-runtime.md) on the final AppImage and retain its report.
+- Establish reproducible release build inputs beyond the pinned CPython archive and isolated venv.
 - Complete third-party dependency and licensing inventory for bundled binaries.
 - Establishing and testing a minimum supported Linux distribution and glibc floor on clean VMs/containers.
 - Native verification of successful frozen upload load generation and post-cancellation child-process cleanup.

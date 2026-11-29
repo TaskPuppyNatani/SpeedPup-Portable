@@ -1,6 +1,11 @@
 """Frozen launcher. Worker dispatch precedes GUI and storage initialization."""
 import sys
 
+if sys.argv[1:2] == ["--speedpup-verify-sqlite"]:
+    from speedpup.core.release_sqlite import dispatch_probe
+
+    raise SystemExit(dispatch_probe(sys.argv[1:]))
+
 from speedpup.core.diagnostic_worker import dispatch_if_requested
 
 status = dispatch_if_requested(sys.argv[1:])

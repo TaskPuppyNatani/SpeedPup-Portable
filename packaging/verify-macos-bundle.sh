@@ -321,5 +321,7 @@ ditto -x -k "$ZIP_PATH" "$TMP_ROOT/unzipped"
 test -d "$TMP_ROOT/unzipped/SpeedPup Portable.app"
 test -x "$TMP_ROOT/unzipped/SpeedPup Portable.app/Contents/MacOS/SpeedPup"
 codesign --verify --deep --strict --verbose=2 "$TMP_ROOT/unzipped/SpeedPup Portable.app"
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+python3 -I -B "$script_dir/verify-sqlite.py" "$TMP_ROOT/unzipped/SpeedPup Portable.app/Contents/MacOS/SpeedPup"
 
 echo "ALL AUTOMATED MACOS ARTIFACT VERIFICATION GATES PASSED ($EXPECTED_ARCH)."

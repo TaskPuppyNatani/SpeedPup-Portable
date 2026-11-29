@@ -1,4 +1,5 @@
 # Shared one-directory PyInstaller foundation.
+import json
 import os
 from pathlib import Path
 import platform
@@ -7,14 +8,27 @@ import tomllib
 
 root = Path(SPECPATH).parent
 version = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+sys.path.insert(0, str(root / "src"))
+from speedpup.core.release_sqlite import PROVENANCE_FILE, identify_runtime, verify_collected_carrier
+sys.path.pop(0)
+
+runtime_report = {}
+identify_runtime(runtime_report)
+provenance_path = Path(workpath) / PROVENANCE_FILE
+provenance_path.parent.mkdir(parents=True, exist_ok=True)
+provenance_path.write_text(json.dumps(runtime_report["provenance"]), encoding="utf-8")
 
 a = Analysis(
     [str(root / "packaging" / "frozen_entry.py")],
     pathex=[str(root / "src")],
-    datas=[(str(root / "assets" / "TPK-Logo.png"), "speedpup/assets")],
+    datas=[
+        (str(root / "assets" / "TPK-Logo.png"), "speedpup/assets"),
+        (str(provenance_path), "."),
+    ],
     hiddenimports=[],
     excludes=["pytest", "pip", "setuptools"],
 )
+verify_collected_carrier(a.binaries)
 pyz = PYZ(a.pure)
 
 if sys.platform == "darwin":

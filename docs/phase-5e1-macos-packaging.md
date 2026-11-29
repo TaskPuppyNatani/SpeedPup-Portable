@@ -35,12 +35,13 @@ producing `SpeedPup Portable.app` inside a versioned distributable ZIP archive:
   `altgraph==0.17.5`, `pyinstaller-hooks-contrib==2026.10`, `packaging==24.0`,
   `setuptools==68.1.2`) plus PyInstaller's macOS Mach-O analyzer dependency
   `macholib==1.16.4`. No application dependencies were upgraded.
-- `packaging/build-macos.sh` creates a clean isolated venv (`python3 -m venv`
-  without `--system-site-packages`), installs pinned requirements, checks
+- `packaging/build-macos.sh` creates an isolated venv from the
+  [pinned release runtime](phase-5f2a-sqlite-runtime.md), installs pinned requirements, checks
   dependency consistency (`pip check`), and writes a build metadata report
   recording `sw_vers`, `uname -a`, Python version, SQLite runtime version,
   pinned package versions, `lipo -info`, `otool -L`, `codesign -dvv`, ZIP size,
-  and SHA-256 checksum.
+  and SHA-256 checksum. The build verifies SQLite inside the frozen app,
+  and the native verifier repeats that check on the app extracted from the ZIP.
 - **Candidate minimum macOS version (not yet verified):** PySide6-Essentials
   `6.12.0` publishes `pyside6_essentials-6.12.0-cp310-abi3-macosx_14_0_universal2.whl`
   (deployment target macOS `14.0` Sonoma; `LSMinimumSystemVersion` is set to

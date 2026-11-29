@@ -1,6 +1,6 @@
 # Windows portable packaging
 
-Build on native x86-64 Windows using Python 3.11 or later. Run `packaging/build-windows.ps1` from PowerShell. It creates a fresh isolated packaging environment and installs the exact versions in `packaging/requirements-windows.txt`. Each attempt uses a new environment and build directory, including when a prior environment is incomplete. The existing development environment supplies Python and is not modified. Internet access or a configured package source is needed for dependency installation.
+Build on native x86-64 Windows using Python 3.11 or later to bootstrap the [pinned release runtime](phase-5f2a-sqlite-runtime.md). Run `packaging/build-windows.ps1` from PowerShell. It creates a fresh isolated packaging environment and installs the exact versions in `packaging/requirements-windows.txt`. Each attempt uses a new environment and build directory. The script verifies SQLite inside the frozen GUI before archiving, and the ZIP verifier repeats the probe after extracting it.
 
 The script generates an ICO from `assets/TPK-Logo.png`, derives executable version information from `pyproject.toml`, builds the GUI and console worker, and writes the versioned ZIP and SHA-256 file under `dist`. It refuses to overwrite an existing ZIP. The ZIP contains the application directory, `_internal` runtime, license and notices, this document, and `portable.flag`.
 

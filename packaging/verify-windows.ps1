@@ -1,4 +1,7 @@
-param([Parameter(Mandatory = $true)][string]$Zip)
+param(
+    [Parameter(Mandatory = $true)][string]$Zip,
+    [string]$Python = 'python'
+)
 $ErrorActionPreference = 'Stop'
 $Zip = (Resolve-Path -LiteralPath $Zip).Path
 $checksum = (Get-Content -LiteralPath ($Zip + '.sha256') -Raw).Trim().Split(' ')[0]
@@ -34,6 +37,8 @@ foreach ($name in @('SpeedPup.exe', 'SpeedPupWorker.exe')) {
         if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { throw "$name is not x86-64 PE" }
     } finally { $stream.Dispose() }
 }
+& $Python -I -B (Join-Path $PSScriptRoot 'verify-sqlite.py') (Join-Path $app 'SpeedPup.exe')
+if ($LASTEXITCODE -ne 0) { throw 'Frozen SQLite verification failed.' }
 Push-Location $extract
 try {
     & (Join-Path $app 'SpeedPupWorker.exe') --speedpup-worker system-dns localhost

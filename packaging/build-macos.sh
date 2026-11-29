@@ -123,7 +123,8 @@ fi
 
 echo "Creating isolated macOS packaging virtual environment at $VENV_DIR..."
 rm -rf "$VENV_DIR"
-"$PYTHON_BIN" -m venv "$VENV_DIR"
+"$PYTHON_BIN" -I -B "$ROOT/packaging/provision-python.py" "$VENV_DIR/runtime"
+"$VENV_DIR/runtime/python/bin/python3" -I -m venv "$VENV_DIR"
 VENV_PYTHON="$VENV_DIR/bin/python"
 VENV_PIP="$VENV_DIR/bin/pip"
 
@@ -191,7 +192,7 @@ mkdir -p "$DIST_SUBDIR" "$WORK_DIR"
 
 SPEEDPUP_MACOS_TARGET_ARCH="$TARGET_ARCH" \
 SPEEDPUP_MACOS_ICON="$ICNS_PATH" \
-"$VENV_DIR/bin/pyinstaller" \
+"$VENV_PYTHON" -I -B -m PyInstaller \
     --noconfirm \
     --clean \
     --distpath "$DIST_SUBDIR" \
@@ -203,6 +204,7 @@ if [ ! -d "$APP_BUNDLE" ] || [ ! -x "$APP_BUNDLE/Contents/MacOS/SpeedPup" ]; the
     echo "Expected application bundle was not created at $APP_BUNDLE" >&2
     exit 1
 fi
+"$PYTHON_BIN" -I -B "$ROOT/packaging/verify-sqlite.py" "$APP_BUNDLE/Contents/MacOS/SpeedPup"
 
 # Hygiene check: ensure no development/test/user/policy artifacts leaked into the bundle.
 UNWANTED=$(find "$APP_BUNDLE" \( \

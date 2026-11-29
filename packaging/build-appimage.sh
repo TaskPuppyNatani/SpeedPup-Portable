@@ -43,22 +43,19 @@ fi
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
-PYTHON_BIN="$ROOT/.packaging-venv/bin/python"
-if [ ! -x "$PYTHON_BIN" ]; then
-    echo "Missing .packaging-venv/bin/python. See docs/phase-5c2-pyinstaller.md." >&2
-    exit 1
-fi
-
-VERSION=$("$PYTHON_BIN" -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])')
+PYTHON_BIN=${PYTHON_BIN:-python3}
+VERSION=$("$PYTHON_BIN" -I -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])')
 if [ -z "$VERSION" ]; then
     echo "Could not determine project version from pyproject.toml" >&2
     exit 1
 fi
 
-if [ "$REBUILD_PYINSTALLER" -eq 1 ] || [ ! -x "$ROOT/dist/SpeedPup/SpeedPup" ] || [ ! -d "$ROOT/dist/SpeedPup/_internal" ]; then
+if [ "$REBUILD_PYINSTALLER" -eq 1 ] || [ ! -x "$ROOT/dist/SpeedPup/SpeedPup" ] || [ ! -d "$ROOT/dist/SpeedPup/_internal" ] || [ ! -f "$ROOT/build/speedpup-portable.png" ]; then
     echo "Building PyInstaller one-directory distribution..."
     "$ROOT/packaging/build-linux.sh"
 fi
+
+"$PYTHON_BIN" -I -B packaging/verify-sqlite.py "$ROOT/dist/SpeedPup/SpeedPup"
 
 TOOLS_DIR="$ROOT/.packaging-tools"
 mkdir -p "$TOOLS_DIR"
@@ -103,41 +100,7 @@ if command -v desktop-file-validate >/dev/null 2>&1; then
     desktop-file-validate "$APPDIR/speedpup-portable.desktop"
 fi
 
-# Generate a 256x256 aspect-preserving desktop icon from the approved TPK logo.
-QT_QPA_PLATFORM=offscreen "$PYTHON_BIN" - "$ROOT/assets/TPK-Logo.png" "$APPDIR/speedpup-portable.png" <<'PY'
-import sys
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QBitmap, QGuiApplication, QImage, QPainter, QRegion
-
-_app = QGuiApplication([])
-src_path, dst_path = sys.argv[1], sys.argv[2]
-source = QImage(src_path)
-if source.isNull():
-    raise SystemExit(f"Failed to load logo icon source: {src_path}")
-source = source.convertToFormat(QImage.Format.Format_RGBA8888)
-bounds = QRegion(QBitmap.fromImage(source.createAlphaMask())).boundingRect()
-if not bounds.isEmpty():
-    source = source.copy(bounds)
-
-size = 256
-padding = 8
-scaled = source.scaled(
-    size - 2 * padding,
-    size - 2 * padding,
-    Qt.AspectRatioMode.KeepAspectRatio,
-    Qt.TransformationMode.SmoothTransformation,
-)
-canvas = QImage(size, size, QImage.Format.Format_RGBA8888)
-canvas.fill(Qt.GlobalColor.transparent)
-painter = QPainter(canvas)
-x = (size - scaled.width()) // 2
-y = (size - scaled.height()) // 2
-painter.drawImage(x, y, scaled)
-painter.end()
-if not canvas.save(dst_path, "PNG"):
-    raise SystemExit(f"Failed to save generated icon: {dst_path}")
-PY
-
+install -m 0644 "$ROOT/build/speedpup-portable.png" "$APPDIR/speedpup-portable.png"
 install -m 0644 "$APPDIR/speedpup-portable.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/speedpup-portable.png"
 ln -s "speedpup-portable.png" "$APPDIR/.DirIcon"
 
@@ -162,16 +125,20 @@ if [ -n "$UNWANTED" ]; then
 fi
 
 OUTPUT="$ROOT/dist/SpeedPup-Portable-${VERSION}-linux-x86_64.AppImage"
-rm -f "$OUTPUT"
+staging=$(mktemp -d "$ROOT/dist/.speedpup-appimage.XXXXXXXX")
+trap 'rm -rf "$staging"' EXIT
+candidate="$staging/${OUTPUT##*/}"
 
 # Use extract-and-run for appimagetool itself so assembly works cleanly with or without host FUSE.
 ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" \
     --no-appstream \
     --runtime-file "$RUNTIME_FILE" \
     "$APPDIR" \
-    "$OUTPUT"
+    "$candidate"
 
-chmod 0755 "$OUTPUT"
+chmod 0755 "$candidate"
+APPIMAGE_EXTRACT_AND_RUN=1 "$PYTHON_BIN" -I -B packaging/verify-sqlite.py "$candidate"
+mv -f "$candidate" "$OUTPUT"
 
 SIZE_BYTES=$(stat -c '%s' "$OUTPUT")
 SHA256=$(sha256sum "$OUTPUT" | awk '{print $1}')
