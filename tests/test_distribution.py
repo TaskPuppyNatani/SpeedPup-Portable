@@ -132,6 +132,44 @@ def test_zip_requires_checksum_and_rejects_hygiene_violation(tmp_path):
         VERIFY_ZIP(artifact, windows=True)
 
 
+def test_windows_collection_filters_runtime_copies_and_keeps_sqlite():
+    runtime_entries = [
+        ("VCRUNTIME140.dll", "python/VCRUNTIME140.dll", "BINARY"),
+        (r"PySide6\Msvcp140_1.DLL", "wheel/MSVCP140_1.dll", "DATA"),
+        ("runtime-alias.dll", r"wheel\VCRUNTIME140_1.dll", "BINARY"),
+    ]
+    retained = [
+        ("sqlite3.dll", "python/DLLs/sqlite3.dll", "BINARY"),
+        ("_sqlite3.pyd", "python/DLLs/_sqlite3.pyd", "BINARY"),
+        ("PySide6/Qt6Core.dll", "wheel/PySide6/Qt6Core.dll", "BINARY"),
+    ]
+    assert DIST["exclude_windows_runtime"](runtime_entries + retained) == retained
+
+
+@pytest.mark.parametrize("member", [
+    "_internal/MSVCP140.dll",
+    "_internal/PySide6/msvcp140_1.DLL",
+    "_internal/PySide6/MSVCP140_2.dll",
+    "_internal/shiboken6/vcruntime140.dll",
+    "_internal/VCRUNTIME140_1.dll",
+])
+def test_windows_zip_and_inventory_reject_app_local_runtime(package, member):
+    root, _, _ = package
+    (root / member).parent.mkdir(parents=True, exist_ok=True)
+    (root / member).touch()
+    with pytest.raises(ValueError, match="Bundled Microsoft runtime DLL"):
+        VERIFY_TREE(root, "windows", True, None)
+
+    artifact = root.parent / "SpeedPup.zip"
+    with zipfile.ZipFile(artifact, "w") as archive:
+        archive.writestr(f"SpeedPup/{member}", b"fixture runtime")
+    artifact.with_suffix(".zip.sha256").write_text(
+        f"{SHA256(artifact)}  {artifact.name}", encoding="ascii",
+    )
+    with pytest.raises(ValueError, match="Bundled Microsoft runtime DLL"):
+        VERIFY_ZIP(artifact, windows=True)
+
+
 def test_appimage_runtime_allows_only_the_reserved_digest_field_to_change(tmp_path):
     runtime = tmp_path / "runtime"
     runtime.write_bytes(b"header" + bytes(16) + b"runtime")

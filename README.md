@@ -71,6 +71,11 @@ If FUSE is unavailable, prefix the launch command with `APPIMAGE_EXTRACT_AND_RUN
 
 ### Windows x86-64 portable ZIP
 
+Before launching SpeedPup, install the supported x64 Microsoft Visual C++
+v14 Redistributable if it is missing or outdated. Each Windows machine
+that runs the portable ZIP needs this system prerequisite.
+[Microsoft’s official runtime download](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist#latest-supported-redistributable-version)
+
 In PowerShell, from the directory containing the ZIP and its checksum:
 
 ```powershell

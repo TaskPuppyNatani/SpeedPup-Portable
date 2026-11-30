@@ -1,5 +1,11 @@
 # Windows portable packaging
 
+Build and run the portable ZIP on a Windows machine with the supported
+x64 Microsoft Visual C++ v14 Redistributable installed. Portable mode
+controls storage. The Microsoft runtime is a system prerequisite on
+each host that runs the ZIP.
+[Microsoft’s official runtime download](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist#latest-supported-redistributable-version)
+
 Build on native x86-64 Windows using Python 3.11 or later to bootstrap the [pinned release runtime](phase-5f2a-sqlite-runtime.md). Run `packaging/build-windows.ps1` from PowerShell. It creates a fresh isolated packaging environment and installs the exact versions in `packaging/requirements-windows.txt`. Each attempt uses a new environment and build directory. The script verifies SQLite inside the frozen GUI before archiving, and the ZIP verifier repeats the probe after extracting it.
 
 The script generates an ICO from `assets/TPK-Logo.png`, derives executable version information from `pyproject.toml`, builds the GUI and console worker, and writes the versioned ZIP and SHA-256 file under `dist`. It refuses to overwrite an existing ZIP. The ZIP contains the application directory, `_internal` runtime, license and notices, this document, and `portable.flag`.
@@ -16,6 +22,28 @@ The [distribution review](phase-5f2b-distribution.md) is required for public
 release verification. Use `-Development` only to collect an inventory and
 run the development checks. Windows signing, supported Windows versions,
 and SQLite/WAL safety on target removable media also require release review.
+
+## External runtime acceptance
+
+The Windows build excludes `MSVCP140.dll`, `MSVCP140_1.dll`,
+`MSVCP140_2.dll`, `VCRUNTIME140.dll`, and `VCRUNTIME140_1.dll` from
+the PyInstaller collection. The ZIP and extracted-tree verifiers reject
+copies at any package depth. SQLite remains bundled.
+
+1. Build from the next clean Windows candidate commit and run the
+   development verifier to capture the new inventory. Reconcile the
+   Windows review with the actual payload and native inputs, and prepare
+   the matching SpeedPup source archive before strict release verification.
+   The accepted Linux AppImage and its source offer still correspond to
+   `9b9afb3`. This Windows candidate has its own commit and evidence.
+2. On a clean Windows x64 test host, check startup without the prerequisite,
+   then install the supported x64 runtime directly from Microsoft and run
+   the native verifier. Capture module loads for `SpeedPup.exe` and
+   `SpeedPupWorker.exe` to confirm the runtime DLLs resolve from the
+   Windows system directory. Confirm GUI startup, valid and invalid worker
+   requests, SQLite 3.54.1, and startup from a directory containing spaces.
+3. Run strict verification against the reviewed Windows package and its
+   matching source archives.
 
 ## Frozen Windows host-command acceptance
 

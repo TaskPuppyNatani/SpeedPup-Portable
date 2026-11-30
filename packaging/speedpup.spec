@@ -11,7 +11,7 @@ root = Path(SPECPATH).parent
 version = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 sys.path[:0] = [str(root / "src"), str(root / "packaging")]
 from speedpup.core.release_sqlite import PROVENANCE_FILE, identify_runtime, native_target, verify_collected_carrier
-from distribution import stage
+from distribution import exclude_windows_runtime, stage
 del sys.path[:2]
 
 runtime_report = {}
@@ -30,6 +30,9 @@ a = Analysis(
     hiddenimports=[],
     excludes=["pytest", "pip", "setuptools"],
 )
+if sys.platform == "win32":
+    a.binaries = exclude_windows_runtime(a.binaries)
+    a.datas = exclude_windows_runtime(a.datas)
 verify_collected_carrier(a.binaries)
 pyz = PYZ(a.pure)
 
@@ -109,6 +112,9 @@ elif sys.platform == "win32":
         worker_pyz, worker.scripts, [], exclude_binaries=True,
         name="SpeedPupWorker", console=True, strip=False, upx=False,
     )
+    # COLLECT also merges each executable's dependency list.
+    exe.dependencies = exclude_windows_runtime(exe.dependencies)
+    worker_exe.dependencies = exclude_windows_runtime(worker_exe.dependencies)
     coll = COLLECT(exe, worker_exe, a.binaries, a.datas, compliance([a, worker], exe, worker_exe),
                    strip=False, upx=False, name="SpeedPup")
 else:

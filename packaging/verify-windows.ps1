@@ -11,7 +11,8 @@ if ($LASTEXITCODE -ne 0) { throw 'ZIP integrity verification failed.' }
 $extract = Join-Path ([IO.Path]::GetTempPath()) ('SpeedPup verification ' + [guid]::NewGuid().ToString('N'))
 Expand-Archive -LiteralPath $Zip -DestinationPath $extract
 $app = Join-Path $extract 'SpeedPup'
-$reviewMode = if ($Development) { @('--development') } else { @() }
+[string[]]$reviewMode = @()
+if ($Development) { $reviewMode = @('--development') }
 & $Python -I -B $distribution tree $app windows @reviewMode
 if ($LASTEXITCODE -ne 0) { throw 'Distribution verification failed.' }
 foreach ($name in @('SpeedPup.exe', 'SpeedPupWorker.exe', 'portable.flag', 'LICENSE', 'THIRD_PARTY_NOTICES.md')) {

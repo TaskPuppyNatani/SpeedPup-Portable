@@ -7,7 +7,7 @@ import hashlib
 import importlib.metadata
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import platform
 import re
 import shutil
@@ -24,6 +24,10 @@ HEX256 = re.compile(r"[0-9a-f]{64}")
 REQUIRED_COMPONENTS = {"speedpup", "cpython", "sqlite", "qt", "pyside6", "shiboken6", "psutil", "pyinstaller"}
 REQUIRED_SOURCES = {"speedpup", "qt", "pyside6", "shiboken6"}
 APPIMAGE_TOOLS = "appimage-tools.json"
+WINDOWS_EXTERNAL_RUNTIME = frozenset({
+    "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
+    "vcruntime140.dll", "vcruntime140_1.dll",
+})
 
 
 def require(condition, message):
@@ -199,11 +203,21 @@ def stage(destination, target, runtime, binaries, analyses, bootloaders):
             shutil.copyfile(source, output)
 
 
+def exclude_windows_runtime(entries):
+    """Remove app-local copies of the Windows system runtime from a PyInstaller TOC."""
+    return [
+        entry for entry in entries
+        if not any(PureWindowsPath(path).name.casefold() in WINDOWS_EXTERNAL_RUNTIME for path in entry[:2])
+    ]
+
+
 def hygiene(relative, *, windows=False):
     parts = PurePosixPath(relative).parts
     require(parts and all(part not in (".", "..") and ":" not in part for part in parts),
             f"Unsafe artifact member: {relative}")
     name = parts[-1].lower()
+    if windows:
+        require(name not in WINDOWS_EXTERNAL_RUNTIME, f"Bundled Microsoft runtime DLL: {relative}")
     forbidden = {"tests", "__pycache__", "speedpup-data", "portable-data", ".git", ".venv"}
     require(not ({part.lower() for part in parts} & forbidden)
             and not name.startswith(("test_", ".packaging-venv"))
