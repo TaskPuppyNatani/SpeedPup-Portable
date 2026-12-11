@@ -25,6 +25,14 @@ and SQLite/WAL safety on target removable media also require release review.
 
 ## External runtime acceptance
 
+The reviewed unsigned v0.1.0 Windows ZIP was built from
+`676a3f6e97cdd340e221fce894d5184b7b2c365a`. Its recorded native acceptance
+includes strict distribution verification, the frozen SQLite 3.54.1 probe,
+system-directory runtime loading, Qt plugin replacement, active cancellation,
+and missing-helper handling. The procedure below is for future candidates.
+The supported Windows version range and broader removable-media compatibility
+remain unverified. [Windows corresponding source](https://github.com/TaskPuppyNatani/SpeedPup-Portable/releases/tag/v0.1.0-windows-sources)
+
 The Windows build excludes `MSVCP140.dll`, `MSVCP140_1.dll`,
 `MSVCP140_2.dll`, `VCRUNTIME140.dll`, and `VCRUNTIME140_1.dll` from
 the PyInstaller collection. The ZIP and extracted-tree verifiers reject

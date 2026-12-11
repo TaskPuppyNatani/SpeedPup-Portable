@@ -11,7 +11,7 @@ SpeedPup Portable is a standalone desktop application for real network speed mea
 - Quick, Standard, and Full diagnostics with latency, jitter, packet loss, DNS checks, and evidence-based recommendations. Full adds loaded latency and bufferbloat analysis.
 - Local History with search, deletion, retention, and CSV, JSON, and text-report export. Analysis shows historical charts, statistics, and evidence-qualified observations.
 
-Version 0.1.0 is in release preparation. Linux AppImage and Windows ZIP development builds passed native interactive acceptance. macOS Apple Silicon and Intel development builds passed hosted builds and automated artifact verification. Final release verification remains pending. Native macOS interactive acceptance and public signing and notarization remain pending separately from Linux and Windows.
+[Download SpeedPup Portable 0.1.0](https://github.com/TaskPuppyNatani/SpeedPup-Portable/releases/tag/v0.1.0) for Linux or Windows x86-64. Both distributions passed native acceptance and are unsigned. Public macOS Apple Silicon and Intel downloads are deferred pending native interactive acceptance, signing, and notarization.
 
 ## Development setup
 
@@ -55,7 +55,7 @@ Route discovery reads local Linux routing tables, queries the macOS route utilit
 
 ## Using a distribution
 
-These instructions describe the intended 0.1.0 packages. Final package verification remains pending. Keep the provided checksum file beside the package and verify it before opening the package.
+Download the package for your platform and its matching checksum file from the release page. Keep them together and verify the checksum before opening the package.
 
 ### Linux x86-64 AppImage
 
@@ -86,17 +86,11 @@ if ($actual -ne $expected.ToLowerInvariant()) { throw 'Checksum mismatch. Do not
 Expand-Archive -LiteralPath $zip -DestinationPath './SpeedPup-Portable'
 ```
 
-Open the extracted `SpeedPup` directory and run `SpeedPup.exe`. Keep `SpeedPupWorker.exe` and the `_internal` directory with it. The ZIP includes `portable.flag` and starts in portable storage mode. Supported Windows versions and final frozen host-command and worker checks remain to be established. The development build is unsigned. Windows may show publisher or SmartScreen warnings for an unsigned download. [Windows packaging notes](docs/phase-5d-windows-packaging.md)
+Open the extracted `SpeedPup` directory and run `SpeedPup.exe`. Keep `SpeedPupWorker.exe` and the `_internal` directory with it. The ZIP includes `portable.flag` and starts in portable storage mode. The full range of supported Windows versions has not been established. Windows may show publisher or SmartScreen warnings for the unsigned download. [Windows packaging notes](docs/phase-5d-windows-packaging.md)
 
 ### macOS Apple Silicon and Intel
 
-Choose the `macos-arm64` ZIP for Apple Silicon or `macos-x86_64` for Intel. In Terminal, change to the directory containing the selected ZIP and checksum:
-
-```bash
-shasum -a 256 -c SpeedPup-Portable-0.1.0-macos-arm64.zip.sha256
-```
-
-For Intel, replace `arm64` with `x86_64` in the filename. Continue only if the checksum reports success. Extract the ZIP and open `SpeedPup Portable.app` in Finder. Move the app to a stable location before using portable storage. Development builds are ad-hoc signed and are not Developer ID signed or notarized. macOS Gatekeeper can prevent them from opening or run them from a translocated location. Native Finder acceptance and final public signing and notarization checks remain pending for both architectures. The bundle declares macOS 14.0 as a candidate minimum, but that minimum has not been verified. [macOS packaging notes](docs/phase-5e1-macos-packaging.md)
+Version 0.1.0 has no public macOS binaries. Hosted development builds passed automated artifact verification on both architectures. Native Finder acceptance, Developer ID signing, and notarization are pending. The declared macOS 14.0 minimum remains unverified. [macOS packaging notes](docs/phase-5e1-macos-packaging.md)
 
 ## Storage and privacy
 
@@ -110,10 +104,15 @@ Switching modes does not move or merge existing history. Portable storage requir
 
 Speed tests and diagnostics contact the selected servers and diagnostic targets. The server can observe your public network address and test traffic. Live Monitor is passive. SpeedPup stores completed measurements and settings locally without encryption. History can include sanitized server and interface context, an explicitly configured diagnostic target or resolver, and measurement results. Exported files also contain the selected results. Review reports and exports before sharing them. Live Monitor session history is not persisted. [History privacy details](docs/phase-4a-history-storage.md)
 
-Release packaging pins a corrected SQLite runtime for the documented WAL-reset issue and checks the runtime loaded by the frozen application. Final distribution checks remain pending. [SQLite runtime and verification](docs/phase-5f2a-sqlite-runtime.md)
+The reviewed Linux and Windows packages both verified SQLite 3.54.1 loaded by the frozen application. This runtime includes the correction for the documented WAL-reset issue. [SQLite runtime and verification](docs/phase-5f2a-sqlite-runtime.md)
 
 ## License
 
 The software is distributed under GNU GPL version 3 or later. See [LICENSE](LICENSE). TaskPuppyKreations branding and the supplied logo are separate from the software license. The test backend is based on the earlier GPL-3.0-or-later SpeedPup implementation; see [third-party notices](THIRD_PARTY_NOTICES.md).
 
-Distribution packages include license materials and require a component and corresponding-source review before public release. The required corresponding source and build materials must be made available with the binary packages. Classification and publication are pending. Qt, PySide6, Shiboken, and other bundled components retain their applicable terms. [Distribution licensing and source requirements](docs/phase-5f2b-distribution.md) · [Qt library replacement](packaging/QT-LIBRARY-REPLACEMENT.md)
+The packages include third-party licenses and notices. Qt, PySide6, Shiboken, and other bundled components retain their applicable terms. The corresponding-source offers identify the source and build materials for each binary:
+
+- Linux AppImage built from `9b9afb3adebcdb4a8ed2b5a14f94b5e1db0ed37d`. [Linux corresponding source](https://github.com/TaskPuppyNatani/SpeedPup-Portable/releases/tag/v0.1.0-sources)
+- Windows ZIP built from `676a3f6e97cdd340e221fce894d5184b7b2c365a`. [Windows corresponding source](https://github.com/TaskPuppyNatani/SpeedPup-Portable/releases/tag/v0.1.0-windows-sources)
+
+[Distribution licensing and source requirements](docs/phase-5f2b-distribution.md) · [Qt library replacement](packaging/QT-LIBRARY-REPLACEMENT.md)
